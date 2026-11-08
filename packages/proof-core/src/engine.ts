@@ -1,0 +1,128 @@
+// 引擎主循环（计划 Task 7）。纯函数：check(state, step) → CheckResult。
+import type { Stmt, Sort } from './types';
+import type { ProofState, ExerciseConfig } from './state';
+import { initState } from './state';
+import type { TheoremLike } from './matcher';
+import type { Feedback, ErrorCode } from './feedback';
+import { fb, mkMsg } from './feedback';
+
+export interface TemplateContext {
+  state: ProofState;
+  chapter: ChapterDefs;
+}
+
+export interface SlotSpec {
+  key: string;
+  label: string;
+  kind: 'stmt' | 'term' | 'ident' | 'sort' | 'expr' | 'thmId';
+  required?: boolean;
+}
+
+export interface TemplateHandler {
+  id: string;
+  label: string;
+  zhPattern: string;
+  slotSpecs: SlotSpec[];
+  check(ctx: TemplateContext, slots: Record<string, string>): { state?: ProofState; feedback: Feedback[] };
+}
+
+export interface PredDef {
+  zhName: string;
+  argSorts: (Sort | '*')[];
+  definition?: Stmt;
+}
+
+export interface ChapterDefs {
+  templates: TemplateHandler[];
+  theorems: TheoremLike[];
+  predicates: Record<string, PredDef>;
+  concepts?: {
+    archTheoremId?: string;
+    supTheoremId?: string;
+    bwTheoremId?: string;
+  };
+}
+
+export interface Step {
+  templateId: string;
+  slots: Record<string, string>;
+}
+
+export interface CheckResult {
+  state: ProofState | null;
+  feedback: Feedback[];
+  ok: boolean;
+}
+
+export interface ProofChecker {
+  initState(cfg: ExerciseConfig): ProofState;
+  check(state: ProofState, step: Step): CheckResult;
+}
+
+// 供各模板共享的语境工具
+export function chapterTheorem(chapter: ChapterDefs, id: string): TheoremLike | undefined {
+  return chapter.theorems.find((t) => t.id === id);
+}
+
+export function predicateDef(chapter: ChapterDefs, id: string): { zhName: string; definition?: Stmt } | undefined {
+  return chapter.predicates[id];
+}
+
+/** 帮助模板做 E1 检查：目标文本里未引入的自由变量名 */
+export function varsMissing(known: Iterable<string>, free: string[]): string[] {
+  const set = new Set(known);
+  return [...new Set(free)].filter((v) => !set.has(v));
+}
+
+// Sort 类型仅用于 SlotSpec 标注
+export type { Sort };
+
+export function createChecker(chapter: ChapterDefs): ProofChecker {
+  const templateMap = new Map(chapter.templates.map((t) => [t.id, t]));
+  return {
+    initState(cfg: ExerciseConfig): ProofState {
+      return initState(cfg);
+    },
+    check(state: ProofState, step: Step): CheckResult {
+      const handler = templateMap.get(step.templateId);
+      if (handler === undefined) {
+        return {
+          ok: false, state: null,
+          feedback: [fb.error('E0_UNKNOWN_TEMPLATE', mkMsg('E0_UNKNOWN_TEMPLATE', { id: step.templateId }))],
+        };
+      }
+      if (state.goals.length === 0) {
+        return {
+          ok: false, state: null,
+          feedback: [fb.error('E3_ALREADY_COMPLETE', mkMsg('E3_ALREADY_COMPLETE', {}))],
+        };
+      }
+      if (!state.allowedTemplateIds.includes(step.templateId)) {
+        return {
+          ok: false, state: null,
+          feedback: [fb.error('E0_UNKNOWN_TEMPLATE', `本题未启用句式「${handler.label}」。`)],
+        };
+      }
+      let out: { state?: ProofState; feedback: Feedback[] };
+      try {
+        out = handler.check({ state, chapter }, step.slots);
+      } catch (e) {
+        return {
+          ok: false, state: null,
+          feedback: [fb.error('E0_UNKNOWN_TEMPLATE', `句式执行出错：${e instanceof Error ? e.message : String(e)}`)],
+        };
+      }
+      const hasError = out.feedback.some((f) => f.severity === 'error');
+      const ok = !hasError;
+      const newState = ok && out.state !== undefined ? out.state : null;
+      const feedback = [...out.feedback];
+      if (ok && newState !== null && newState.goals.length === 0) {
+        feedback.push(fb.ok('OK_MILESTONE_COMPLETE', mkMsg('OK_MILESTONE_COMPLETE', {})));
+      }
+      return { state: newState, feedback, ok };
+    },
+  };
+}
+
+// —— 供模板使用的反馈码集合别名（TS 类型再导出） ——
+export type { ErrorCode, Feedback };
