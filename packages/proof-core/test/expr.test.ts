@@ -71,3 +71,15 @@ describe('parseTerm', () => {
     expect(parseTerm('a 的取值集合', env)).toEqual({ kind: 'rangeOf', seq: { kind: 'var', name: 'a', sort: 'Seq' } });
   });
 });
+
+describe('区间与区间列项（Task 13 需要）', () => {
+  it('区间项 [0, 1/n]', () => {
+    const t = parseTerm('[0, 1/n]', env);
+    expect(t).toMatchObject({ kind: 'interval', lo: { kind: 'num', value: '0' }, hi: { kind: 'binop', op: 'div' } });
+  });
+  it('后缀 I 的第 n 项', () => {
+    const env2 = { ...env, I: 'IntSeq' as const };
+    const t = parseTerm('I 的第 n 项', env2);
+    expect(t).toEqual({ kind: 'apply', f: { kind: 'var', name: 'I', sort: 'IntSeq' }, arg: { kind: 'var', name: 'n', sort: 'Nat' } });
+  });
+});

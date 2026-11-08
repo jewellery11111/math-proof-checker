@@ -296,3 +296,8 @@ export function freeStmtVars(s: Stmt): string[] {
       return freeStmtVars(s.body).filter((v) => v !== s.var);
   }
 }
+
+/** 项级 alpha 等价（供模板比较谓词参数） */
+export function alphaTermEqual(a: Term, b: Term): boolean {
+  return alphaTerm(a, b, {});
+}

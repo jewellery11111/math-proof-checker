@@ -79,8 +79,8 @@ function findTopLevel(s: string, chars: string[]): number {
   let depth = 0;
   for (let i = 0; i < s.length; i++) {
     const ch = s[i]!;
-    if (ch === '(' || ch === '{') depth++;
-    else if (ch === ')' || ch === '}') depth--;
+    if (ch === '(' || ch === '{' || ch === '[') depth++;
+    else if (ch === ')' || ch === '}' || ch === ']') depth--;
     else if (depth === 0 && chars.includes(ch)) return i;
   }
   return -1;
@@ -92,8 +92,8 @@ export function splitTop(s: string, sep: string): string[] {
   let start = 0;
   for (let i = 0; i < s.length; i++) {
     const ch = s[i]!;
-    if (ch === '(' || ch === '{') depth++;
-    else if (ch === ')' || ch === '}') depth--;
+    if (ch === '(' || ch === '{' || ch === '[') depth++;
+    else if (ch === ')' || ch === '}' || ch === ']') depth--;
     else if (depth === 0 && s.startsWith(sep, i)) {
       parts.push(s.slice(start, i));
       start = i + sep.length;
@@ -111,6 +111,10 @@ export function parseTerm(text: string, env: Record<string, Sort>): Term {
   if (trimmed === '') throw new ParseError('空的表达式', 0);
   const m = /^(.+?)\s*的取值集合$/u.exec(trimmed);
   if (m && m[1] !== undefined) return { kind: 'rangeOf', seq: parseTerm(m[1], env) };
+  const im = /^(.+?)\s*的第\s*(.+?)\s*项$/u.exec(trimmed);
+  if (im && im[1] !== undefined && im[2] !== undefined) {
+    return { kind: 'apply', f: parseTerm(im[1], env), arg: parseTerm(im[2], env) };
+  }
   const p: P = { s: trimmed, i: 0 };
   const t = parseArith(p, env);
   skipWs(p);
@@ -155,6 +159,19 @@ function parseTermPrimary(p: P, env: Record<string, Sort>): Term {
     if (peek(p) !== ')') throw new ParseError('缺少右括号', p.i);
     p.i++;
     return inner;
+  }
+  // 闭区间项 [lo, hi]
+  if (ch === '[') {
+    p.i++;
+    const lo = parseArith(p, env);
+    skipWs(p);
+    if (peek(p) !== ',') throw new ParseError('区间应为 [lo, hi] 形式', p.i);
+    p.i++;
+    const hi = parseArith(p, env);
+    skipWs(p);
+    if (peek(p) !== ']') throw new ParseError('缺少区间右括号 ]', p.i);
+    p.i++;
+    return { kind: 'interval', lo, hi };
   }
   if (ch === '|') {
     p.i++;
@@ -271,8 +288,8 @@ function parsePrimaryStmt(trimmed: string, env: Record<string, Sort>): Stmt {
   let depth = 0;
   for (let i = 0; i < trimmed.length; i++) {
     const ch = trimmed[i]!;
-    if (ch === '(' || ch === '{') depth++;
-    else if (ch === ')' || ch === '}') depth--;
+    if (ch === '(' || ch === '{' || ch === '[') depth++;
+    else if (ch === ')' || ch === '}' || ch === ']') depth--;
     else if (depth === 0 && ops.includes(ch)) {
       found = i;
       foundOp = ch;
