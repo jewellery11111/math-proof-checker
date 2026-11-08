@@ -1,0 +1,231 @@
+// 陈述匹配器（计划 Task 4）
+import type { Sort, Stmt, Term } from './types';
+
+export interface TheoremLike {
+  id: string;
+  argVars: { name: string; sort: Sort }[];
+  premises: Stmt[];
+  conclusion: Stmt;
+}
+
+type VarMap = Record<string, string>;
+
+// —— 项 ——
+
+function alphaTerm(a: Term, b: Term, m: VarMap): boolean {
+  if (a.kind !== b.kind) return false;
+  switch (a.kind) {
+    case 'var':
+      return (m[a.name] ?? a.name) === (b as { name: string }).name;
+    case 'num':
+      return a.value === (b as { value: string }).value;
+    case 'const':
+      return a.name === (b as { name: string }).name;
+    case 'abs':
+      return alphaTerm(a.inner, (b as typeof a).inner, m);
+    case 'binop': {
+      const bb = b as typeof a;
+      return a.op === bb.op && alphaTerm(a.left, bb.left, m) && alphaTerm(a.right, bb.right, m);
+    }
+    case 'rangeOf':
+      return alphaTerm(a.seq, (b as typeof a).seq, m);
+    case 'interval': {
+      const bb = b as typeof a;
+      return alphaTerm(a.lo, bb.lo, m) && alphaTerm(a.hi, bb.hi, m);
+    }
+    case 'apply': {
+      const bb = b as typeof a;
+      return alphaTerm(a.f, bb.f, m) && alphaTerm(a.arg, bb.arg, m);
+    }
+    case 'setComp': {
+      const bb = b as typeof a;
+      const saved = m[a.v.name];
+      m[a.v.name] = bb.v.name;
+      const ok = a.v.sort === bb.v.sort && alphaStmt(a.body, bb.body, m);
+      if (saved === undefined) delete m[a.v.name];
+      else m[a.v.name] = saved;
+      return ok;
+    }
+  }
+}
+
+// 双重否定归约（¬¬x ≡ x，计划 Task 4 裁决）
+function peelNot(s: Stmt): Stmt {
+  if (s.kind === 'not' && s.inner.kind === 'not') return s.inner.inner;
+  return s;
+}
+
+function alphaStmt(a0: Stmt, b0: Stmt, m: VarMap): boolean {
+  const a = peelNot(a0);
+  const b = peelNot(b0);
+  if (a.kind !== b.kind) return false;
+  switch (a.kind) {
+    case 'atom': {
+      const bb = b as typeof a;
+      if (a.pred !== bb.pred || a.args.length !== bb.args.length) return false;
+      return a.args.every((t, i) => alphaTerm(t, bb.args[i]!, m));
+    }
+    case 'and':
+    case 'or': {
+      const bb = b as typeof a;
+      if (a.parts.length !== bb.parts.length) return false;
+      return a.parts.every((p, i) => alphaStmt(p, bb.parts[i]!, m));
+    }
+    case 'implies': {
+      const bb = b as typeof a;
+      return alphaStmt(a.antecedent, bb.antecedent, m) && alphaStmt(a.consequent, bb.consequent, m);
+    }
+    case 'not':
+      return alphaStmt(a.inner, (b as typeof a).inner, m);
+    case 'forall':
+    case 'exists': {
+      const bb = b as typeof a;
+      if (a.sort !== bb.sort) return false;
+      const saved = m[a.var];
+      m[a.var] = bb.var;
+      const ok = alphaStmt(a.body, bb.body, m);
+      if (saved === undefined) delete m[a.var];
+      else m[a.var] = saved;
+      return ok;
+    }
+  }
+}
+
+export function alphaEqual(a: Stmt, b: Stmt): boolean {
+  return alphaStmt(a, b, {});
+}
+
+// —— 代入 ——
+
+function substTerm(t: Term, m: Record<string, Term>): Term {
+  switch (t.kind) {
+    case 'var':
+      return m[t.name] ?? t;
+    case 'num':
+    case 'const':
+      return t;
+    case 'abs':
+      return { kind: 'abs', inner: substTerm(t.inner, m) };
+    case 'binop':
+      return { kind: 'binop', op: t.op, left: substTerm(t.left, m), right: substTerm(t.right, m) };
+    case 'rangeOf':
+      return { kind: 'rangeOf', seq: substTerm(t.seq, m) };
+    case 'interval':
+      return { kind: 'interval', lo: substTerm(t.lo, m), hi: substTerm(t.hi, m) };
+    case 'apply':
+      return { kind: 'apply', f: substTerm(t.f, m), arg: substTerm(t.arg, m) };
+    case 'setComp': {
+      const inner = m[t.v.name] === undefined ? substStmt(t.body, m) : t.body;
+      return { kind: 'setComp', v: t.v, body: inner };
+    }
+  }
+}
+
+function subst(s: Stmt, m: Record<string, Term>): Stmt {
+  switch (s.kind) {
+    case 'atom':
+      return { kind: 'atom', pred: s.pred, args: s.args.map((t) => substTerm(t, m)) };
+    case 'and':
+    case 'or':
+      return { kind: s.kind, parts: s.parts.map((p) => subst(p, m)) };
+    case 'implies':
+      return { kind: 'implies', antecedent: subst(s.antecedent, m), consequent: subst(s.consequent, m) };
+    case 'not':
+      return { kind: 'not', inner: subst(s.inner, m) };
+    case 'forall':
+    case 'exists':
+      // 绑定变量遮蔽外层替换
+      if (m[s.var] !== undefined) return s;
+      return { kind: s.kind, var: s.var, sort: s.sort, body: subst(s.body, m) };
+  }
+}
+
+export function substStmt(s: Stmt, m: Record<string, Term>): Stmt {
+  return subst(s, m);
+}
+
+export function conjuncts(s: Stmt): Stmt[] {
+  return s.kind === 'and' ? s.parts.flatMap(conjuncts) : [s];
+}
+
+// 定理实例化：argVars 名 → args
+export function instancePremisesConclusion(
+  th: TheoremLike,
+  args: Term[],
+): { premises: Stmt[]; conclusion: Stmt } {
+  const m: Record<string, Term> = {};
+  th.argVars.forEach((v, i) => {
+    m[v.name] = args[i]!;
+  });
+  return { premises: th.premises.map((p) => subst(p, m)), conclusion: subst(th.conclusion, m) };
+}
+
+// 从左到右吃掉顶层 ∀ 绑定器并代入 args
+export function instantiateForall(st: Stmt, args: Term[]): Stmt {
+  let cur = st;
+  const binds: string[] = [];
+  for (let i = 0; i < args.length && cur.kind === 'forall'; i++) {
+    binds.push(cur.var);
+    cur = cur.body;
+  }
+  if (binds.length === 0) return st;
+  const m: Record<string, Term> = {};
+  binds.forEach((name, i) => {
+    m[name] = args[i]!;
+  });
+  // 绑定器已被剥掉，直接在体上代入（内部同名绑定器由 subst 的遮蔽规则保护）
+  return subst(cur, m);
+}
+
+// —— 内建否定 ——
+
+const NEG: Record<string, string> = { lt: 'ge', le: 'gt', gt: 'le', ge: 'lt', eq: 'ne', ne: 'eq' };
+
+export function negationOf(s: Stmt): Stmt | null {
+  if (s.kind === 'not') return s.inner;
+  if (s.kind === 'atom' && NEG[s.pred] !== undefined) {
+    return { kind: 'atom', pred: NEG[s.pred]!, args: s.args };
+  }
+  return null;
+}
+
+// —— 自由变量 ——
+
+export function freeTermVars(t: Term): string[] {
+  switch (t.kind) {
+    case 'var':
+      return [t.name];
+    case 'num':
+    case 'const':
+      return [];
+    case 'abs':
+      return freeTermVars(t.inner);
+    case 'binop':
+      return [...freeTermVars(t.left), ...freeTermVars(t.right)];
+    case 'rangeOf':
+      return freeTermVars(t.seq);
+    case 'interval':
+      return [...freeTermVars(t.lo), ...freeTermVars(t.hi)];
+    case 'apply':
+      return [...freeTermVars(t.f), ...freeTermVars(t.arg)];
+    case 'setComp':
+      return freeStmtVars(t.body).filter((v) => v !== t.v.name);
+  }
+}
+
+export function freeStmtVars(s: Stmt): string[] {
+  switch (s.kind) {
+    case 'atom':
+      return s.args.flatMap(freeTermVars);
+    case 'and':
+    case 'or':
+      return s.parts.flatMap(freeStmtVars);
+    case 'implies':
+      return [...freeStmtVars(s.antecedent), ...freeStmtVars(s.consequent)];
+    case 'not':
+      return freeStmtVars(s.inner);
+    case 'forall':
+    case 'exists':
+      return freeStmtVars(s.body).filter((v) => v !== s.var);
+  }
+}
