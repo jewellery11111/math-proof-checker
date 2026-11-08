@@ -20,7 +20,7 @@ export function tryParseStmt(text: string | undefined, state: ProofState, slot: 
     return { ok: false, feedback: [fb.error('E0_PARSE_ERROR', mkMsg('E0_PARSE_ERROR', { slot, reason: '内容为空' }), { slot })] };
   }
   try {
-    return { ok: true, value: parseStmt(text, envOf(state)) };
+    return { ok: true, value: expandDefinedStmt(parseStmt(text, envOf(state)), state) };
   } catch (e) {
     const reason = e instanceof ParseError ? e.message : String(e);
     return { ok: false, feedback: [fb.error('E0_PARSE_ERROR', mkMsg('E0_PARSE_ERROR', { slot, reason }), { slot })] };
@@ -32,10 +32,65 @@ export function tryParseTerm(text: string | undefined, state: ProofState, slot: 
     return { ok: false, feedback: [fb.error('E0_PARSE_ERROR', mkMsg('E0_PARSE_ERROR', { slot, reason: '内容为空' }), { slot })] };
   }
   try {
-    return { ok: true, value: parseTerm(text, envOf(state)) };
+    return { ok: true, value: expandDefinedTerm(parseTerm(text, envOf(state)), state) };
   } catch (e) {
     const reason = e instanceof ParseError ? e.message : String(e);
     return { ok: false, feedback: [fb.error('E0_PARSE_ERROR', mkMsg('E0_PARSE_ERROR', { slot, reason }), { slot })] };
+  }
+}
+
+// —— 已定义变量的展开（记 A := a 的取值集合 后，claim 中的 A 即取值集合项） ——
+
+export function expandDefinedTerm(t: Term, state: ProofState, depth = 0): Term {
+  if (depth > 8) return t;
+  switch (t.kind) {
+    case 'var': {
+      const b = state.vars[t.name];
+      if (b !== undefined && b.definedAs !== undefined) {
+        return expandDefinedTerm(b.definedAs, state, depth + 1);
+      }
+      return t;
+    }
+    case 'abs':
+      return { kind: 'abs', inner: expandDefinedTerm(t.inner, state, depth + 1) };
+    case 'binop':
+      return { kind: 'binop', op: t.op, left: expandDefinedTerm(t.left, state, depth + 1), right: expandDefinedTerm(t.right, state, depth + 1) };
+    case 'rangeOf':
+      return { kind: 'rangeOf', seq: expandDefinedTerm(t.seq, state, depth + 1) };
+    case 'interval':
+      return { kind: 'interval', lo: expandDefinedTerm(t.lo, state, depth + 1), hi: expandDefinedTerm(t.hi, state, depth + 1) };
+    case 'apply':
+      return { kind: 'apply', f: expandDefinedTerm(t.f, state, depth + 1), arg: expandDefinedTerm(t.arg, state, depth + 1) };
+    case 'setComp':
+      return { kind: 'setComp', v: t.v, body: expandDefinedStmt(t.body, state, depth + 1) };
+    default:
+      return t;
+  }
+}
+
+export function expandDefinedStmt(s: Stmt, state: ProofState, depth = 0): Stmt {
+  if (depth > 8) return s;
+  switch (s.kind) {
+    case 'atom':
+      return { kind: 'atom', pred: s.pred, args: s.args.map((t) => expandDefinedTerm(t, state, depth + 1)) };
+    case 'and':
+    case 'or':
+      return { kind: s.kind, parts: s.parts.map((p) => expandDefinedStmt(p, state, depth + 1)) };
+    case 'implies':
+      return { kind: 'implies', antecedent: expandDefinedStmt(s.antecedent, state, depth + 1), consequent: expandDefinedStmt(s.consequent, state, depth + 1) };
+    case 'not':
+      return { kind: 'not', inner: expandDefinedStmt(s.inner, state, depth + 1) };
+    case 'forall':
+    case 'exists': {
+      // 绑定变量遮蔽同名定义
+      const saved = state.vars[s.var];
+      const shadowed = { ...state.vars };
+      if (saved !== undefined) {
+        shadowed[s.var] = { ...saved, definedAs: undefined };
+      }
+      const shadowState: ProofState = { ...state, vars: shadowed };
+      return { kind: s.kind, var: s.var, sort: s.sort, body: expandDefinedStmt(s.body, shadowState, depth + 1) };
+    }
   }
 }
 

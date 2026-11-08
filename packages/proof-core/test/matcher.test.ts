@@ -56,6 +56,7 @@ describe('negationOf', () => {
 
 describe('instantiateForall / instancePremisesConclusion', () => {
   const th: TheoremLike = {
+    zhName: '上确界不超过任何上界',
     id: 'sup_least', argVars: [
       { name: 's', sort: 'Real' }, { name: 'A', sort: 'RSet' }, { name: 'M', sort: 'Real' },
     ],

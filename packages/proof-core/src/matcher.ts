@@ -2,6 +2,7 @@
 import type { Sort, Stmt, Term } from './types';
 
 export interface TheoremLike {
+  zhName: string;
   id: string;
   argVars: { name: string; sort: Sort }[];
   premises: Stmt[];

@@ -86,7 +86,7 @@ function findTopLevel(s: string, chars: string[]): number {
   return -1;
 }
 
-function splitTop(s: string, sep: string): string[] {
+export function splitTop(s: string, sep: string): string[] {
   const parts: string[] = [];
   let depth = 0;
   let start = 0;
