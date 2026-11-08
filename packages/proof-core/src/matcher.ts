@@ -81,21 +81,21 @@ function alphaStmt(a0: Stmt, b0: Stmt, m: VarMap, symRel = false): boolean {
     case 'or': {
       const bb = b as typeof a;
       if (a.parts.length !== bb.parts.length) return false;
-      return a.parts.every((p, i) => alphaStmt(p, bb.parts[i]!, m));
+      return a.parts.every((p, i) => alphaStmt(p, bb.parts[i]!, m, symRel));
     }
     case 'implies': {
       const bb = b as typeof a;
-      return alphaStmt(a.antecedent, bb.antecedent, m) && alphaStmt(a.consequent, bb.consequent, m);
+      return alphaStmt(a.antecedent, bb.antecedent, m, symRel) && alphaStmt(a.consequent, bb.consequent, m, symRel);
     }
     case 'not':
-      return alphaStmt(a.inner, (b as typeof a).inner, m);
+      return alphaStmt(a.inner, (b as typeof a).inner, m, symRel);
     case 'forall':
     case 'exists': {
       const bb = b as typeof a;
       if (a.sort !== bb.sort) return false;
       const saved = m[a.var];
       m[a.var] = bb.var;
-      const ok = alphaStmt(a.body, bb.body, m);
+      const ok = alphaStmt(a.body, bb.body, m, symRel);
       if (saved === undefined) delete m[a.var];
       else m[a.var] = saved;
       return ok;

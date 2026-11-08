@@ -22,11 +22,15 @@ function hasContradiction(state: ProofState): { a: Fact; b: Fact } | null {
     if (A.stmt.kind === 'forall') {
       for (const Q of facts) {
         if (Q === A) continue;
-        const negQ = negationOf(Q.stmt);
-        if (negQ === null) continue;
-        for (const w of new Set(freeStmtVars(negQ))) {
+        // Q 的否定形态：内建关系翻转，或 ¬(...) 包装/剥层
+        const negQ = negationOf(Q.stmt) ?? (Q.stmt.kind === 'not' ? { kind: 'not' as const, inner: Q.stmt.inner } : null);
+        const notQ: Stmt = { kind: 'not', inner: Q.stmt };
+        const forms = [...(negQ !== null ? [negQ] : []), notQ];
+        for (const w of new Set(freeStmtVars(Q.stmt))) {
           const body = substStmt(A.stmt.body, { [A.stmt.var]: { kind: 'var', name: w, sort: 'Real' } });
-          if (alphaEqualSym(body, negQ)) return { a: A, b: Q };
+          for (const f of forms) {
+            if (alphaEqualSym(body, f)) return { a: A, b: Q };
+          }
         }
       }
       continue;

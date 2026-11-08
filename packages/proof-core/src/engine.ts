@@ -102,17 +102,17 @@ export function createChecker(chapter: ChapterDefs): ProofChecker {
           feedback: [fb.error('E3_ALREADY_COMPLETE', mkMsg('E3_ALREADY_COMPLETE', {}))],
         };
       }
-      // 目标归约：蕴含式目标的前件已是事实时，化为后件（→-elim；经典等价）
+      // 目标归约：蕴含式目标的前件（或其全部合取支）已是事实时，化为后件（→-elim；经典等价）
       const reduction: Feedback[] = [];
       let working = state;
+      const isFact = (st: Stmt): boolean =>
+        [...working.assumptions, ...working.assertions].some((f) => alphaEqualSym(f.stmt, st));
       for (let guard = 0; guard < 8; guard++) {
         const top = working.goals[working.goals.length - 1]!;
         if (top.stmt.kind !== 'implies') break;
         const ante = top.stmt.antecedent;
-        const known = [...working.assumptions, ...working.assertions].some((f) => {
-          if (alphaEqualSym(f.stmt, ante)) return true;
-          return f.stmt.kind === 'atom' && conjunctsOf(f.stmt).some((c) => alphaEqualSym(c, ante));
-        });
+        const anteConjuncts = conjuncts(ante);
+        const known = anteConjuncts.every(isFact);
         if (!known) break;
         working = { ...working, goals: [...working.goals.slice(0, -1), { ...top, stmt: top.stmt.consequent }] };
         reduction.push(fb.info('OK_STEP', `前提「${stmtToZh(ante)}」已确立，目标化为：${stmtToZh(top.stmt.consequent)}`));

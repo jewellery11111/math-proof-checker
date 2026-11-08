@@ -4,6 +4,7 @@ import type { Fact, ProofState } from '../state';
 import { popGoal } from '../state';
 import { ParseError, parseStmt, parseTerm } from '../expr';
 import { alphaEqual, alphaEqualSym, substStmt, freeStmtVars } from '../matcher';
+import { vr } from '../statement';
 import { fb, mkMsg } from '../feedback';
 import type { Feedback } from '../feedback';
 
@@ -147,15 +148,48 @@ export function findFact(state: ProofState, stmt: Stmt): Fact | null {
 }
 
 /**
- * 目标可由 stmt 完成：直接相等，或目标是蕴含式且
- * 后件与 stmt 相等、前件已是上下文中的事实（→-elim 配合假设）。
+ * 目标可由 stmt 完成：直接相等；蕴含式目标前件已成事实时匹配后件；
+ * ∃ 型目标时用 stmt 中出现的项作为候选 witness 代入量词体尝试。
  */
 export function goalDischargeableWith(state: ProofState, goal: Stmt, stmt: Stmt): boolean {
   if (alphaEqual(stmt, goal)) return true;
   if (goal.kind === 'implies') {
     return alphaEqualSym(stmt, goal.consequent) && findFact(state, goal.antecedent) !== null;
   }
+  if (goal.kind === 'exists') {
+    const candidates = [...collectCandidateTerms(stmt), ...freeStmtVars(stmt).map((v) => vr(v, 'Real'))];
+    for (const t of candidates) {
+      const inst = substStmt(goal.body, { [goal.var]: t });
+      if (alphaEqualSym(inst, stmt)) return true;
+    }
+  }
   return false;
+}
+
+/** 收集 stmt 中出现的全部项（谓词参数），作为 ∃-witness 候选 */
+function collectCandidateTerms(s: Stmt, out: Term[] = [], depth = 0): Term[] {
+  if (depth > 8 || out.length > 30) return out;
+  switch (s.kind) {
+    case 'atom':
+      for (const t of s.args) out.push(t);
+      break;
+    case 'and':
+    case 'or':
+      s.parts.forEach((p) => collectCandidateTerms(p, out, depth + 1));
+      break;
+    case 'implies':
+      collectCandidateTerms(s.antecedent, out, depth + 1);
+      collectCandidateTerms(s.consequent, out, depth + 1);
+      break;
+    case 'not':
+      collectCandidateTerms(s.inner, out, depth + 1);
+      break;
+    case 'forall':
+    case 'exists':
+      collectCandidateTerms(s.body, out, depth + 1);
+      break;
+  }
+  return out;
 }
 
 /** and 形式：每个合取支都匹配某事实 → 返回 true */

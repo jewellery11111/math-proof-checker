@@ -2,7 +2,7 @@
 import type { TemplateHandler, TemplateContext } from '../engine';
 import type { ProofState, Fact } from '../state';
 import type { Stmt, Term } from '../types';
-import { alphaEqual, substStmt, freeStmtVars, freeTermVars, conjuncts } from '../matcher';
+import { alphaEqual, alphaEqualSym, substStmt, freeStmtVars, freeTermVars, conjuncts } from '../matcher';
 import { fb, mkMsg } from '../feedback';
 import { stmtToZh } from '../render';
 import { vr } from '../statement';
@@ -70,7 +70,7 @@ export const reasoningTemplates: TemplateHandler[] = [
       if (miss) return { feedback: [miss] };
       const direct = alphaEqual(ps.value, goal.stmt);
       const viaDef = goal.stmt.kind === 'atom'
-        ? (expandDefAtom(chapter, goal.stmt) !== null && alphaEqual(ps.value, expandDefAtom(chapter, goal.stmt)!))
+        ? (expandDefAtom(chapter, goal.stmt) !== null && alphaEqualSym(ps.value, expandDefAtom(chapter, goal.stmt)!))
         : false;
       if (!direct && !viaDef) {
         return { feedback: [fb.error('E3_GOAL_MISMATCH', mkMsg('E3_GOAL_MISMATCH', { goal: stmtToZh(goal.stmt) }))] };
@@ -94,10 +94,12 @@ export const reasoningTemplates: TemplateHandler[] = [
       const ps = tryParseStmt(slots.stmt, state, 'stmt');
       if (!ps.ok) return { feedback: ps.feedback };
       const feedback: ReturnType<typeof fb.ok>[] = [];
-      // 规则1：与当前目标一致（含蕴含目标的后件匹配）→ 完成目标
-      const direct = alphaEqual(ps.value, goal.stmt) || goalDischargeableWith(state, goal.stmt, ps.value);
+      // 规则1：与当前目标一致（含蕴含壳/∃-witness 实例化，可借助已有事实）→ 完成目标
+      const direct = alphaEqual(ps.value, goal.stmt)
+        || goalDischargeableWith(state, goal.stmt, ps.value)
+        || [...state.assumptions, ...state.assertions].some((f) => goalDischargeableWith(state, goal.stmt, f.stmt));
       const directViaDef = goal.stmt.kind === 'atom'
-        ? (() => { const e = expandDefAtom(chapter, goal.stmt); return e !== null && alphaEqual(ps.value, e); })()
+        ? (() => { const e = expandDefAtom(chapter, goal.stmt); return e !== null && alphaEqualSym(ps.value, e); })()
         : false;
       if (direct || directViaDef) {
         const src = findFact(state, ps.value);
@@ -178,7 +180,7 @@ export const reasoningTemplates: TemplateHandler[] = [
       const miss = checkFreshVars(freeStmtVars(ps.value), state, 'eq');
       if (miss) return { feedback: [miss] };
       const e4 = fb.warn('E4_UNVERIFIED_CONTENT', mkMsg('E4_UNVERIFIED_CONTENT', { given: slots.eq ?? '' }));
-      if (goalDischargeableWith(state, goal.stmt, ps.value)) {
+      if (alphaEqual(ps.value, goal.stmt)) {
         const done = completeGoal(state, ps.value, 'note_calc', [fb.ok('OK_GOAL_DISCHARGED', mkMsg('OK_GOAL_DISCHARGED', { goal: stmtToZh(goal.stmt) })), e4], true);
         return { state: done.state, feedback: done.feedback };
       }
@@ -201,13 +203,18 @@ function collectExists(
 ): void {
   if (s.kind === 'exists') {
     out.push({ stmt: s.body, var_: s.var, sort: s.sort });
+    collectExists(chapter, s.body, out);
+    return;
+  }
+  if (s.kind === 'and') {
+    s.parts.forEach((p) => collectExists(chapter, p, out));
     return;
   }
   if (s.kind === 'atom') {
     const expanded = expandDefAtom(chapter, s);
     if (expanded !== null && expanded.kind === 'exists') {
       out.push({ stmt: expanded.body, var_: expanded.var, sort: expanded.sort });
+      collectExists(chapter, expanded, out);
     }
   }
-  void chapter;
 }

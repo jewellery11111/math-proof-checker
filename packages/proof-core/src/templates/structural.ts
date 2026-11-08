@@ -74,12 +74,27 @@ export const structuralTemplates: TemplateHandler[] = [
       if (!ps.ok) return { feedback: ps.feedback };
       const miss = checkFreshVars(freeStmtVars(ps.value), state, 'stmt');
       if (miss) return { feedback: [miss] };
-      if (goal.stmt.kind !== 'implies' || !alphaEqual(ps.value, goal.stmt.antecedent)) {
+      if (goal.stmt.kind !== 'implies') {
         return { feedback: [fb.error('E1_NOT_IMPLIES_GOAL', mkMsg('E1_NOT_IMPLIES_GOAL', { goal: stmtToZh(goal.stmt) }))] };
+      }
+      const ante = goal.stmt.antecedent;
+      const direct = alphaEqual(ps.value, ante);
+      // 合取前件可逐条假设：匹配某合取支则从目标前件中剥离该支（∧-elim）
+      const conjMatch = !direct && ante.kind === 'and'
+        ? ante.parts.find((p) => alphaEqual(ps.value, p))
+        : undefined;
+      if (!direct && conjMatch === undefined) {
+        return { feedback: [fb.error('E1_NOT_IMPLIES_GOAL', mkMsg('E1_NOT_IMPLIES_GOAL', { goal: stmtToZh(goal.stmt) }))] };
+      }
+      let newGoalStmt = goal.stmt.consequent;
+      if (!direct && ante.kind === 'and') {
+        const rest = ante.parts.filter((p) => p !== conjMatch);
+        const restAnte = rest.length === 1 ? rest[0]! : { kind: 'and' as const, parts: rest };
+        newGoalStmt = { kind: 'implies', antecedent: restAnte, consequent: goal.stmt.consequent };
       }
       const next: ProofState = replaceGoal(
         { ...state, assumptions: [...state.assumptions, { stmt: ps.value, from: 'assume_stmt' }] },
-        goal.stmt.consequent,
+        newGoalStmt,
       );
       return { state: next, feedback: [fb.ok('OK_STEP', `已假设：${stmtToZh(ps.value)}。`)] };
     },
