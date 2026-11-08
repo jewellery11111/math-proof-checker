@@ -96,3 +96,13 @@ describe('let_def', () => {
     expect(r.state!.vars['M']).toMatchObject({ kind: 'defined', sort: 'Real' });
   });
 });
+
+describe('choose_witness 不透明 witness', () => {
+  it('Seq 型 ∃ 目标允许空 expr，登记 assumed 变量', () => {
+    const goal = ex('b', 'Seq', andS(atom('是子列', vr('b', 'Seq'), vr('a', 'Seq')), atom('收敛', vr('b', 'Seq'))));
+    const r = run(goal, { a: 'Seq' }, { templateId: 'choose_witness', slots: { var: 'b', expr: '' } });
+    expect(r.ok).toBe(true);
+    expect(r.state!.vars['b']).toMatchObject({ sort: 'Seq', kind: 'assumed' });
+    expect(r.state!.goals[0]!.stmt).toEqual(andS(atom('是子列', vr('b', 'Seq'), vr('a', 'Seq')), atom('收敛', vr('b', 'Seq'))));
+  });
+});

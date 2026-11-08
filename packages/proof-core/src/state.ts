@@ -19,6 +19,8 @@ export interface Fact {
 export interface Goal {
   stmt: Stmt;
   requiresCaseDecl?: Stmt;
+  /** claim_stmt 压入时的断言原文（子目标被量词改写后完成时，父层断言取原文） */
+  claim?: Stmt;
 }
 
 export interface ProofState {

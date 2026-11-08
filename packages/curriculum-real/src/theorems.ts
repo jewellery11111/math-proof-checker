@@ -119,6 +119,12 @@ export const THEOREMS: Entry[] = [
     conclusion: atom('是上界', R('x'), cst('ℕ')),
   },
   {
+    id: 'monotone_convergence_dec', zhName: '单调有界定理（递减）',
+    argVars: [A('a', 'Seq')],
+    premises: [atom('单调递减', SQ('a')), atom('有下界的数列', SQ('a'))],
+    conclusion: atom('收敛', SQ('a')),
+  },
+  {
     id: 'sup_least_on_nat', zhName: 'ℕ 的上确界不超过其上界',
     argVars: [A('s', 'Real'), A('M', 'Real')],
     premises: [atom('为上确界', R('s'), cst('ℕ')), atom('是上界', R('M'), cst('ℕ'))],

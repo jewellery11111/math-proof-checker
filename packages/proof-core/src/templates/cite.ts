@@ -3,7 +3,7 @@ import type { TemplateHandler, TemplateContext } from '../engine';
 import { chapterTheorem } from '../engine';
 import type { ProofState, Fact } from '../state';
 import type { Stmt, Term, Sort } from '../types';
-import { alphaEqualSym, instancePremisesConclusion, instantiateForall, freeStmtVars, substStmt } from '../matcher';
+import { alphaEqualSym, instancePremisesConclusion, instantiateForall, freeStmtVars, substStmt, conjuncts } from '../matcher';
 import { fb, mkMsg } from '../feedback';
 import { stmtToZh } from '../render';
 import { splitTop } from '../expr';
@@ -15,6 +15,10 @@ type Ctx = TemplateContext;
 function premiseMetBy(chapter: Ctx['chapter'], f: Fact, p: Stmt): boolean {
   const fs = f.stmt;
   if (alphaEqualSym(fs, p)) return true;
+  // ∧-消去：合取事实的任一合取支可满足前提
+  for (const c of conjuncts(fs)) {
+    if (!alphaEqualSym(c, fs) && alphaEqualSym(c, p)) return true;
+  }
   if (fs.kind === 'atom') {
     const def = chapter.predicates[fs.pred]?.definition;
     const params = chapter.predicates[fs.pred]?.paramNames;

@@ -5,6 +5,9 @@ import { initState } from './state';
 import type { TheoremLike } from './matcher';
 import type { Feedback, ErrorCode } from './feedback';
 import { fb, mkMsg } from './feedback';
+import { alphaEqualSym } from './matcher';
+import { stmtToZh } from './render';
+import { conjuncts } from './matcher';
 
 export interface TemplateContext {
   state: ProofState;
@@ -99,6 +102,21 @@ export function createChecker(chapter: ChapterDefs): ProofChecker {
           feedback: [fb.error('E3_ALREADY_COMPLETE', mkMsg('E3_ALREADY_COMPLETE', {}))],
         };
       }
+      // 目标归约：蕴含式目标的前件已是事实时，化为后件（→-elim；经典等价）
+      const reduction: Feedback[] = [];
+      let working = state;
+      for (let guard = 0; guard < 8; guard++) {
+        const top = working.goals[working.goals.length - 1]!;
+        if (top.stmt.kind !== 'implies') break;
+        const ante = top.stmt.antecedent;
+        const known = [...working.assumptions, ...working.assertions].some((f) => {
+          if (alphaEqualSym(f.stmt, ante)) return true;
+          return f.stmt.kind === 'atom' && conjunctsOf(f.stmt).some((c) => alphaEqualSym(c, ante));
+        });
+        if (!known) break;
+        working = { ...working, goals: [...working.goals.slice(0, -1), { ...top, stmt: top.stmt.consequent }] };
+        reduction.push(fb.info('OK_STEP', `前提「${stmtToZh(ante)}」已确立，目标化为：${stmtToZh(top.stmt.consequent)}`));
+      }
       if (!state.allowedTemplateIds.includes(step.templateId)) {
         return {
           ok: false, state: null,
@@ -107,7 +125,7 @@ export function createChecker(chapter: ChapterDefs): ProofChecker {
       }
       let out: { state?: ProofState; feedback: Feedback[] };
       try {
-        out = handler.check({ state, chapter }, step.slots);
+        out = handler.check({ state: working, chapter }, step.slots);
       } catch (e) {
         return {
           ok: false, state: null,
@@ -117,8 +135,8 @@ export function createChecker(chapter: ChapterDefs): ProofChecker {
       const hasError = out.feedback.some((f) => f.severity === 'error');
       const ok = !hasError;
       // ok 时始终回传状态（句式未改变状态则回传原状态），消费端无须判空
-      const newState: ProofState | null = ok ? (out.state !== undefined ? out.state : state) : null;
-      const feedback = [...out.feedback];
+      const newState: ProofState | null = ok ? (out.state !== undefined ? out.state : working) : null;
+      const feedback = [...reduction, ...out.feedback];
       if (ok && newState !== null && newState.goals.length === 0) {
         feedback.push(fb.ok('OK_MILESTONE_COMPLETE', mkMsg('OK_MILESTONE_COMPLETE', {})));
       }
@@ -129,3 +147,7 @@ export function createChecker(chapter: ChapterDefs): ProofChecker {
 
 // —— 供模板使用的反馈码集合别名（TS 类型再导出） ——
 export type { ErrorCode, Feedback };
+
+function conjunctsOf(s: Stmt): Stmt[] {
+  return conjuncts(s);
+}

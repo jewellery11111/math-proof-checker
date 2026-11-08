@@ -3,6 +3,7 @@ import { createChecker } from '../src/engine';
 import type { ChapterDefs } from '../src/engine';
 import type { ProofState } from '../src/state';
 import { reasoningTemplates } from '../src/templates/reasoning';
+import { structuralTemplates } from '../src/templates/structural';
 import { fa, ex, imp, gt, ge, lt, le, andS, atom, vr, num, abs, bin, ap } from '../src/statement';
 import type { Step } from '../src/engine';
 import type { Sort } from '../src/types';
@@ -69,6 +70,34 @@ describe('claim 完成 → 父层断言与截断', () => {
     expect(r.ok).toBe(true);
     expect(r.state!.goals).toHaveLength(1);
     expect(r.state!.assertions).toEqual([{ stmt: gt(vr('x', 'Real'), num('0')), from: 'conclude_stmt' }]);
+  });
+  it('claim 原文保留：子目标被量词改写后完成时入列原文', () => {
+    const both = createChecker({
+      templates: [...structuralTemplates, ...reasoningTemplates],
+      theorems: [], predicates: {},
+    });
+    const templateIds2 = [...structuralTemplates, ...reasoningTemplates].map((t) => t.id);
+    let s: import('../src/state').ProofState = {
+      goals: [{ stmt: atom('T') }], vars: {}, assumptions: [], assertions: [],
+      marks: [0], allowedTheoremIds: [], allowedTemplateIds: templateIds2,
+    };
+    s = both.check(s, { templateId: 'claim_stmt', slots: { stmt: '∀n:Nat, n ≥ 1' } }).state!;
+    s = both.check(s, { templateId: 'take_any', slots: { var: 'n', sort: 'Nat' } }).state!;
+    const r = both.check(s, { templateId: 'conclude_stmt', slots: { stmt: 'n ≥ 1' } });
+    expect(r.ok).toBe(true);
+    expect(r.state!.assertions[0]!.stmt).toEqual(fa('n', 'Nat', ge(vr('n', 'Nat'), num('1'))));
+  });
+});
+
+describe('obtain_exists 登记实例化假设', () => {
+  it('取名后假设中出现实例化命题', () => {
+    const s = mkState(atom('p1'), {
+      vars: { x: 'Real' },
+      assertions: [{ stmt: ex('n', 'Nat', gt(vr('x', 'Real'), vr('n', 'Nat'))), from: 'cite' }],
+    });
+    const r = run(s, { templateId: 'obtain_exists', slots: { var: 'n₀', stmt: 'x > n₀' } });
+    expect(r.ok).toBe(true);
+    expect(r.state!.assumptions[0]!.stmt).toEqual(gt(vr('x', 'Real'), vr('n₀', 'Nat')));
   });
 });
 

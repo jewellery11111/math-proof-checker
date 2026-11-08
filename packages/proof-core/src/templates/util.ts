@@ -3,7 +3,7 @@ import type { Sort, Stmt, Term } from '../types';
 import type { Fact, ProofState } from '../state';
 import { popGoal } from '../state';
 import { ParseError, parseStmt, parseTerm } from '../expr';
-import { alphaEqual, substStmt, freeStmtVars } from '../matcher';
+import { alphaEqual, alphaEqualSym, substStmt, freeStmtVars } from '../matcher';
 import { fb, mkMsg } from '../feedback';
 import type { Feedback } from '../feedback';
 
@@ -105,15 +105,19 @@ export function checkFreshVars(free: string[], state: ProofState, slot: string):
 }
 
 export function replaceGoal(state: ProofState, stmt: Stmt): ProofState {
-  return { ...state, goals: [...state.goals.slice(0, -1), { stmt }] };
+  const top = state.goals[state.goals.length - 1];
+  const rest = { ...top, stmt };
+  return { ...state, goals: [...state.goals.slice(0, -1), rest] };
 }
 
-/** 目标完成：弹栈、截断子目标期间的中间断言，并把结论并入父层 */
+/** 目标完成：弹栈、截断子目标期间的中间断言，并把结论并入父层（claim 子目标取原文） */
 export function dischargeWith(state: ProofState, stmt: Stmt, from: string, unverified = false): ProofState {
+  const top = state.goals[state.goals.length - 1];
+  const result = top?.claim ?? stmt;
   const mark = state.marks[state.marks.length - 1] ?? 0;
   const popped = popGoal(state);
   const kept = popped.assertions.slice(0, mark);
-  return { ...popped, assertions: [...kept, { stmt, from, ...(unverified ? { unverified: true } : {}) }] };
+  return { ...popped, assertions: [...kept, { stmt: result, from, ...(unverified ? { unverified: true } : {}) }] };
 }
 
 /** 原子谓词的定义展开（按 paramNames 位置对应参数） */
@@ -140,6 +144,18 @@ export function findFact(state: ProofState, stmt: Stmt): Fact | null {
     if (alphaEqual(f.stmt, stmt)) return f;
   }
   return null;
+}
+
+/**
+ * 目标可由 stmt 完成：直接相等，或目标是蕴含式且
+ * 后件与 stmt 相等、前件已是上下文中的事实（→-elim 配合假设）。
+ */
+export function goalDischargeableWith(state: ProofState, goal: Stmt, stmt: Stmt): boolean {
+  if (alphaEqual(stmt, goal)) return true;
+  if (goal.kind === 'implies') {
+    return alphaEqualSym(stmt, goal.consequent) && findFact(state, goal.antecedent) !== null;
+  }
+  return false;
 }
 
 /** and 形式：每个合取支都匹配某事实 → 返回 true */

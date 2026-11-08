@@ -8,7 +8,7 @@ import { stmtToZh } from '../render';
 import { vr } from '../statement';
 import {
   tryParseStmt, checkFreshVars, replaceGoal, dupVarFeedback,
-  dischargeWith, expandDefAtom, findFact, conjunctsAllMatch,
+  dischargeWith, expandDefAtom, findFact, conjunctsAllMatch, goalDischargeableWith,
 } from './util';
 
 /** fact 是否等价于 stmt（含谓词定义展开） */
@@ -94,8 +94,8 @@ export const reasoningTemplates: TemplateHandler[] = [
       const ps = tryParseStmt(slots.stmt, state, 'stmt');
       if (!ps.ok) return { feedback: ps.feedback };
       const feedback: ReturnType<typeof fb.ok>[] = [];
-      // 规则1：与当前目标一致 → 完成目标
-      const direct = alphaEqual(ps.value, goal.stmt);
+      // 规则1：与当前目标一致（含蕴含目标的后件匹配）→ 完成目标
+      const direct = alphaEqual(ps.value, goal.stmt) || goalDischargeableWith(state, goal.stmt, ps.value);
       const directViaDef = goal.stmt.kind === 'atom'
         ? (() => { const e = expandDefAtom(chapter, goal.stmt); return e !== null && alphaEqual(ps.value, e); })()
         : false;
@@ -141,8 +141,6 @@ export const reasoningTemplates: TemplateHandler[] = [
         return { feedback: [fb.error('E0_PARSE_ERROR', mkMsg('E0_PARSE_ERROR', { slot: 'var', reason: '变量名为空' }), { slot: 'var' })] };
       }
       if (state.vars[varName] !== undefined) return { feedback: [dupVarFeedback(varName)] };
-      const ps = tryParseStmt(slots.stmt, state, 'stmt');
-      if (!ps.ok) return { feedback: ps.feedback };
       // 在事实中找 ∃ 绑定器（含定义展开后的 ∃）
       const candidates: { stmt: Stmt; var_: string; sort: import('../types').Sort }[] = [];
       const facts = [...state.assumptions, ...state.assertions];
@@ -150,9 +148,16 @@ export const reasoningTemplates: TemplateHandler[] = [
         collectExists(ctx.chapter, f.stmt, candidates);
       }
       for (const c of candidates) {
+        // 按候选逐一以「引入后的环境」解析槽位，避免新变量名被误作下标糖
+        const psC = tryParseStmt(slots.stmt, { ...state, vars: { ...state.vars, [varName]: { name: varName, sort: c.sort, kind: 'assumed' } } }, 'stmt');
+        if (!psC.ok) return { feedback: psC.feedback };
         const body = substStmt(c.stmt, { [c.var_]: vr(varName, c.sort) });
-        if (alphaEqual(body, ps.value)) {
-          const next: ProofState = { ...state, vars: { ...state.vars, [varName]: { name: varName, sort: c.sort, kind: 'assumed' } } };
+        if (alphaEqual(body, psC.value)) {
+          const next: ProofState = {
+            ...state,
+            vars: { ...state.vars, [varName]: { name: varName, sort: c.sort, kind: 'assumed' } },
+            assumptions: [...state.assumptions, { stmt: psC.value, from: 'obtain_exists' }],
+          };
           return { state: next, feedback: [fb.ok('OK_STEP', `取得 ${varName}，满足：${slots.stmt ?? ''}。`)] };
         }
       }
@@ -173,7 +178,7 @@ export const reasoningTemplates: TemplateHandler[] = [
       const miss = checkFreshVars(freeStmtVars(ps.value), state, 'eq');
       if (miss) return { feedback: [miss] };
       const e4 = fb.warn('E4_UNVERIFIED_CONTENT', mkMsg('E4_UNVERIFIED_CONTENT', { given: slots.eq ?? '' }));
-      if (alphaEqual(ps.value, goal.stmt)) {
+      if (goalDischargeableWith(state, goal.stmt, ps.value)) {
         const done = completeGoal(state, ps.value, 'note_calc', [fb.ok('OK_GOAL_DISCHARGED', mkMsg('OK_GOAL_DISCHARGED', { goal: stmtToZh(goal.stmt) })), e4], true);
         return { state: done.state, feedback: done.feedback };
       }
@@ -186,7 +191,7 @@ export const reasoningTemplates: TemplateHandler[] = [
 // —— 内部工具 ——
 
 function pushGoalLocal(state: ProofState, stmt: Stmt): ProofState {
-  return { ...state, goals: [...state.goals, { stmt }], marks: [...state.marks, state.assertions.length] };
+  return { ...state, goals: [...state.goals, { stmt, claim: stmt }], marks: [...state.marks, state.assertions.length] };
 }
 
 function collectExists(
@@ -204,4 +209,5 @@ function collectExists(
       out.push({ stmt: expanded.body, var_: expanded.var, sort: expanded.sort });
     }
   }
+  void chapter;
 }

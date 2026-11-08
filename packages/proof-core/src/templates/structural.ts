@@ -45,14 +45,16 @@ export const structuralTemplates: TemplateHandler[] = [
       }
       let cond: Stmt | null = null;
       const condText = slots.cond ?? '';
+      const stateWithVar: ProofState = { ...state, vars: { ...state.vars, [varName]: { name: varName, sort: goal.stmt.sort, kind: 'quantified' } } };
       if (condText.trim() !== '') {
-        const pc = tryParseStmt(condText, state, 'cond');
+        // 附加条件通常引用刚引入的变量，在引入后的环境中解析
+        const pc = tryParseStmt(condText, stateWithVar, 'cond');
         if (!pc.ok) return { feedback: pc.feedback };
-        const miss = checkFreshVars(freeStmtVars(pc.value), state, 'cond');
+        const miss = checkFreshVars(freeStmtVars(pc.value), stateWithVar, 'cond');
         if (miss) return { feedback: [miss] };
         cond = pc.value;
       }
-      let next: ProofState = { ...state, vars: { ...state.vars, [varName]: { name: varName, sort: goal.stmt.sort, kind: 'quantified' } } };
+      let next: ProofState = stateWithVar;
       if (cond !== null) next = { ...next, assumptions: [...next.assumptions, { stmt: cond, from: 'take_any' }] };
       const body = substStmt(goal.stmt.body, { [goal.stmt.var]: vr(varName, goal.stmt.sort) });
       next = replaceGoal(next, body);
@@ -102,6 +104,15 @@ export const structuralTemplates: TemplateHandler[] = [
         return { feedback: [fb.error('E0_PARSE_ERROR', mkMsg('E0_PARSE_ERROR', { slot: 'var', reason: '变量名为空' }), { slot: 'var' })] };
       }
       if (state.vars[varName] !== undefined) return { feedback: [dupVarFeedback(varName)] };
+      // 不透明 witness：Seq/Cover 型 ∃ 目标允许空 expr（如「取子列 b」）
+      const exprText = (slots.expr ?? '').trim();
+      if (exprText === '' && (goal.stmt.sort === 'Seq' || goal.stmt.sort === 'Cover')) {
+        const nextOpaque: ProofState = replaceGoal(
+          { ...state, vars: { ...state.vars, [varName]: { name: varName, sort: goal.stmt.sort, kind: 'assumed' } } },
+          substStmt(goal.stmt.body, { [goal.stmt.var]: vr(varName, goal.stmt.sort) }),
+        );
+        return { state: nextOpaque, feedback: [fb.ok('OK_STEP', `已选择 ${varName}（作为 ${goal.stmt.sort} 型对象）。`)] };
+      }
       const pe = tryParseTerm(slots.expr, state, 'expr');
       if (!pe.ok) return { feedback: pe.feedback };
       const expr: Term = pe.value;
