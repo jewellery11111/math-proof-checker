@@ -10,6 +10,10 @@ export interface TheoremLike {
 
 type VarMap = Record<string, string>;
 
+// 内建关系的对称形式：lt(x,y) ≡ gt(y,x) 等
+const SYM: Record<string, string> = { lt: 'gt', gt: 'lt', le: 'ge', ge: 'le', eq: 'eq', ne: 'ne' };
+const IS_BUILTIN_REL = (p: string): boolean => p in SYM;
+
 // —— 项 ——
 
 function alphaTerm(a: Term, b: Term, m: VarMap): boolean {
@@ -55,15 +59,22 @@ function peelNot(s: Stmt): Stmt {
   return s;
 }
 
-function alphaStmt(a0: Stmt, b0: Stmt, m: VarMap): boolean {
+function alphaStmt(a0: Stmt, b0: Stmt, m: VarMap, symRel = false): boolean {
   const a = peelNot(a0);
   const b = peelNot(b0);
   if (a.kind !== b.kind) return false;
   switch (a.kind) {
     case 'atom': {
       const bb = b as typeof a;
-      if (a.pred !== bb.pred || a.args.length !== bb.args.length) return false;
-      return a.args.every((t, i) => alphaTerm(t, bb.args[i]!, m));
+      if (a.args.length !== bb.args.length) return false;
+      if (a.pred === bb.pred) {
+        return a.args.every((t, i) => alphaTerm(t, bb.args[i]!, m));
+      }
+      // 内建关系的对称形式（lt(x,y) ≡ gt(y,x) 等）
+      if (symRel && IS_BUILTIN_REL(a.pred) && IS_BUILTIN_REL(bb.pred) && SYM[a.pred] === bb.pred) {
+        return alphaTerm(a.args[0]!, bb.args[1]!, m) && alphaTerm(a.args[1]!, bb.args[0]!, m);
+      }
+      return false;
     }
     case 'and':
     case 'or': {
@@ -93,6 +104,11 @@ function alphaStmt(a0: Stmt, b0: Stmt, m: VarMap): boolean {
 
 export function alphaEqual(a: Stmt, b: Stmt): boolean {
   return alphaStmt(a, b, {});
+}
+
+/** alphaEqual + 内建关系对称形式（lt(x,y)≡gt(y,x) 等），供反证/前提匹配使用 */
+export function alphaEqualSym(a: Stmt, b: Stmt): boolean {
+  return alphaStmt(a, b, {}, true);
 }
 
 // —— 代入 ——
@@ -187,6 +203,56 @@ export function negationOf(s: Stmt): Stmt | null {
     return { kind: 'atom', pred: NEG[s.pred]!, args: s.args };
   }
   return null;
+}
+
+/**
+ * 经典否定规范化：把否定穿过量词（∀↔∃）与联结词（∧↔∨），原子经内建关系翻转。
+ * 用于 assume_not 的「反设应为目标之否定」检查。
+ */
+export function normalizeStmt(s: Stmt): Stmt {
+  switch (s.kind) {
+    case 'atom':
+      return s;
+    case 'and':
+      return { kind: 'and', parts: s.parts.map(normalizeStmt) };
+    case 'or':
+      return { kind: 'or', parts: s.parts.map(normalizeStmt) };
+    case 'implies':
+      return {
+        kind: 'or',
+        parts: [normalizeStmt({ kind: 'not', inner: s.antecedent }), normalizeStmt(s.consequent)],
+      };
+    case 'not':
+      return normalizeNeg(s.inner);
+    case 'forall':
+      return { kind: 'forall', var: s.var, sort: s.sort, body: normalizeStmt(s.body) };
+    case 'exists':
+      return { kind: 'exists', var: s.var, sort: s.sort, body: normalizeStmt(s.body) };
+  }
+}
+
+function normalizeNeg(inner: Stmt): Stmt {
+  switch (inner.kind) {
+    case 'not':
+      return normalizeStmt(inner.inner);
+    case 'forall':
+      return { kind: 'exists', var: inner.var, sort: inner.sort, body: normalizeNeg(inner.body) };
+    case 'exists':
+      return { kind: 'forall', var: inner.var, sort: inner.sort, body: normalizeNeg(inner.body) };
+    case 'and':
+      return { kind: 'or', parts: inner.parts.map((p) => normalizeNeg(p)) };
+    case 'or':
+      return { kind: 'and', parts: inner.parts.map((p) => normalizeNeg(p)) };
+    case 'implies':
+      return {
+        kind: 'and',
+        parts: [normalizeStmt(inner.antecedent), normalizeNeg(inner.consequent)],
+      };
+    case 'atom': {
+      const flipped = negationOf(inner);
+      return flipped ?? { kind: 'not', inner };
+    }
+  }
 }
 
 // —— 自由变量 ——
