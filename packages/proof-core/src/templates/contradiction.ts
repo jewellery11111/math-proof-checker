@@ -37,9 +37,10 @@ function hasContradiction(state: ProofState): { a: Fact; b: Fact } | null {
     }
     const negA = negationOf(A.stmt);
     if (negA === null) continue;
+    const notA: Stmt = { kind: 'not', inner: A.stmt };
     for (const B of facts) {
       if (B === A) continue;
-      if (alphaEqualSym(B.stmt, negA)) return { a: A, b: B };
+      if (alphaEqualSym(B.stmt, negA) || alphaEqualSym(B.stmt, notA)) return { a: A, b: B };
       if (B.stmt.kind === 'forall') {
         for (const w of new Set(freeStmtVars(negA))) {
           const body = substStmt(B.stmt.body, { [B.stmt.var]: { kind: 'var', name: w, sort: 'Real' } });
