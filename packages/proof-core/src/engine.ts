@@ -30,6 +30,8 @@ export interface PredDef {
   zhName: string;
   argSorts: (Sort | '*')[];
   definition?: Stmt;
+  /** 定义展开时，定义中自由变量按位置对应原子谓词的参数名 */
+  paramNames?: string[];
 }
 
 export interface ChapterDefs {
@@ -114,7 +116,8 @@ export function createChecker(chapter: ChapterDefs): ProofChecker {
       }
       const hasError = out.feedback.some((f) => f.severity === 'error');
       const ok = !hasError;
-      const newState = ok && out.state !== undefined ? out.state : null;
+      // ok 时始终回传状态（句式未改变状态则回传原状态），消费端无须判空
+      const newState: ProofState | null = ok ? (out.state !== undefined ? out.state : state) : null;
       const feedback = [...out.feedback];
       if (ok && newState !== null && newState.goals.length === 0) {
         feedback.push(fb.ok('OK_MILESTONE_COMPLETE', mkMsg('OK_MILESTONE_COMPLETE', {})));
