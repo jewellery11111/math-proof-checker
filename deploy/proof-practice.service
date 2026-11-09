@@ -1,0 +1,15 @@
+[Unit]
+Description=proof-practice 数学分析证明反馈工具
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/proof-practice
+ExecStart=/usr/bin/tsx /opt/proof-practice/apps/server/src/index.ts
+Environment=NODE_ENV=production
+Environment=PORT=8787
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
