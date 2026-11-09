@@ -1,0 +1,7 @@
+/* 三栏布局与状态色（Task 20 完善） */
+.page { max-width: 1200px; margin: 0 auto; padding: 16px; font-family: system-ui, sans-serif; }
+.three-col { display: grid; grid-template-columns: 280px 1fr 300px; gap: 16px; align-items: start; }
+.muted { color: #888; }
+.error-text { color: #b00020; }
+.pick-list { list-style: none; padding: 0; }
+.pick-btn { width: 100%; text-align: left; padding: 10px; margin: 4px 0; cursor: pointer; }
