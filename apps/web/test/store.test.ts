@@ -57,3 +57,22 @@ describe('reducer', () => {
     if (s.phase === 'error') expect(s.message).toBe('网络失败');
   });
 });
+
+describe('submitFailed（审查 Important #4）', () => {
+  it('提交失败保留现场并记录 submitError', () => {
+    let s = reducer(initialState(), { type: 'openExercise', view });
+    s = reducer(s, { type: 'stepChecked', step: { templateId: 'take_any', slots: {} }, result: okResult });
+    s = reducer(s, { type: 'submitFailed', message: '服务器通信失败' });
+    if (s.phase !== 'work') throw new Error('not work');
+    expect(s.submitError).toBe('服务器通信失败');
+    expect(s.steps).toHaveLength(1);
+    expect(s.proofState.goals).toHaveLength(0);
+  });
+  it('重新打开题目清除 submitError', () => {
+    let s = reducer(initialState(), { type: 'openExercise', view });
+    s = reducer(s, { type: 'submitFailed', message: 'x' });
+    s = reducer(s, { type: 'openExercise', view });
+    if (s.phase !== 'work') throw new Error('not work');
+    expect(s.submitError).toBeUndefined();
+  });
+});

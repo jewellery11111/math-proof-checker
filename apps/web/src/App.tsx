@@ -9,14 +9,26 @@ import { FeedbackPanel } from './components/FeedbackPanel';
 export function App() {
   const [state, dispatch] = useReducer(reducer, initialState());
 
-  useEffect(() => {
+  const load = () => {
     fetchExercises()
       .then((exercises) => dispatch({ type: 'exercisesLoaded', exercises }))
       .catch((e: Error) => dispatch({ type: 'loadError', message: e.message }));
+  };
+
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   if (state.phase === 'loading') return <p className="muted">加载中……</p>;
-  if (state.phase === 'error') return <p className="error-text">加载失败：{state.message}</p>;
+  if (state.phase === 'error') {
+    return (
+      <main className="page">
+        <p className="error-text">加载失败：{state.message}</p>
+        <button className="submit-btn" onClick={() => { dispatch({ type: 'backToPick' }); load(); }}>重试</button>
+      </main>
+    );
+  }
 
   if (state.phase === 'pick') {
     return (
@@ -45,13 +57,13 @@ export function App() {
   const submit = (step: Step) => {
     postCheck({ exerciseId: state.current.id, state: state.proofState, step })
       .then((result) => dispatch({ type: 'stepChecked', step, result }))
-      .catch((e: Error) => dispatch({ type: 'loadError', message: e.message }));
+      .catch((e: Error) => dispatch({ type: 'submitFailed', message: `服务器通信失败，请重试：${e.message}` }));
   };
 
   return (
     <main className="page three-col">
       <ExerciseCard current={state.current} />
-      <ProofEditor current={state.current} proofState={state.proofState} steps={state.steps} done={state.done} onSubmit={submit} onBack={() => dispatch({ type: 'backToPick' })} />
+      <ProofEditor current={state.current} proofState={state.proofState} steps={state.steps} done={state.done} submitError={state.submitError} onSubmit={submit} onBack={() => dispatch({ type: 'backToPick' })} />
       <FeedbackPanel proofState={state.proofState} steps={state.steps} />
     </main>
   );

@@ -137,3 +137,15 @@ describe('doCite 共享函数（供概念句式复用）', () => {
     expect(r.feedback.some((f) => f.severity === 'error')).toBe(false);
   });
 });
+
+describe('cite claim 解析错误不被吞掉（审查 Important #3）', () => {
+  it('claim 缺右括号 → E0_PARSE_ERROR 且 ok=false', () => {
+    const s = mkState(atom('T'), ['demo'], {
+      vars: { A: 'RSet' },
+      assumptions: [{ stmt: atom('非空', vr('A', 'RSet')), from: 'init' }],
+    });
+    const r = checker.check(s, { templateId: 'cite_theorem', slots: { thm: 'demo', args: 'A', claim: '有聚点(s, A' } });
+    expect(r.ok).toBe(false);
+    expect(r.feedback[0]!.code).toBe('E0_PARSE_ERROR');
+  });
+});

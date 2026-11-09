@@ -3,9 +3,10 @@ Description=proof-practice 数学分析证明反馈工具
 After=network.target
 
 [Service]
+User=www-data
 Type=simple
 WorkingDirectory=/opt/proof-practice
-ExecStart=/usr/bin/tsx /opt/proof-practice/apps/server/src/index.ts
+ExecStart=/opt/proof-practice/node_modules/.bin/tsx /opt/proof-practice/apps/server/src/index.ts
 Environment=NODE_ENV=production
 Environment=PORT=8787
 Restart=on-failure

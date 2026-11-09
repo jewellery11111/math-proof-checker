@@ -3,3 +3,5 @@ dist/
 .lake/
 *.tsbuildinfo
 .superpowers/
+test-results/
+playwright-report/

@@ -98,7 +98,7 @@ export function doCite(
   }
   // 结论匹配
   const pc = tryParseStmt(claimText, state, slotForClaim);
-  if (!pc.ok) return { feedback };
+  if (!pc.ok) return { feedback: pc.feedback };
   const claim = pc.value;
   if (!conclusionMatches(state, inst.conclusion, claim)) {
     return {

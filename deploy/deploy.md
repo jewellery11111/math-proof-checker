@@ -8,6 +8,8 @@ sudo corepack enable pnpm
 ```
 
 ## 2. 拉代码与构建
+
+> 注：systemd unit 以 www-data 运行，需 `sudo chown -R www-data /opt/proof-practice`（或改 unit 的 User= 为你的用户）。
 ```bash
 sudo mkdir -p /opt/proof-practice && sudo chown $USER /opt/proof-practice
 git clone <repo-url> /opt/proof-practice

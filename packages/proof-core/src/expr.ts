@@ -239,6 +239,15 @@ function parseTermPrimary(p: P, env: Record<string, Sort>): Term {
 export function parseStmt(text: string, env: Record<string, Sort>): Stmt {
   const trimmed = text.trim();
   if (trimmed === '') throw new ParseError('空的陈述', 0);
+  // 量词最先识别：体吃到底（审查 Important #6，量词作用域不被联结词截断）
+  const qm = /^(∀|∃)\s*(\p{L}[\p{L}\p{N}]*)\s*:\s*([A-Za-z]+)\s*,/u.exec(trimmed);
+  if (qm) {
+    const q = qm[1]!;
+    const v = qm[2]!;
+    const sort = expectSortName(qm[3]!, qm.index + qm[0].length);
+    const body = parseStmt(trimmed.slice(qm[0].length), { ...env, [v]: sort });
+    return q === '∀' ? { kind: 'forall', var: v, sort, body } : { kind: 'exists', var: v, sort, body };
+  }
   const orParts = splitTop(trimmed, '或');
   if (orParts.length > 1) return { kind: 'or', parts: orParts.map((t) => parseStmt(t, env)) };
   const andParts = splitTop(trimmed, '且');

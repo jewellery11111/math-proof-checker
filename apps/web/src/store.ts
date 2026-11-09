@@ -11,7 +11,7 @@ export type AppState =
   | { phase: 'loading' }
   | { phase: 'error'; message: string }
   | { phase: 'pick'; exercises: ExerciseListItem[] }
-  | { phase: 'work'; current: ExerciseView; proofState: ProofState; steps: StepRecord[]; done: boolean };
+  | { phase: 'work'; current: ExerciseView; proofState: ProofState; steps: StepRecord[]; done: boolean; submitError?: string };
 
 export function initialState(): AppState {
   return { phase: 'loading' };
@@ -22,6 +22,7 @@ export type Action =
   | { type: 'loadError'; message: string }
   | { type: 'openExercise'; view: ExerciseView }
   | { type: 'backToPick' }
+  | { type: 'submitFailed'; message: string }
   | { type: 'stepChecked'; step: Step; result: CheckResult };
 
 export function reducer(state: AppState, action: Action): AppState {
@@ -37,9 +38,15 @@ export function reducer(state: AppState, action: Action): AppState {
         proofState: action.view.initialState,
         steps: [],
         done: false,
+        submitError: undefined,
       };
     case 'backToPick':
       return initialState();
+    case 'submitFailed': {
+      // 审查 Important #4：提交失败保留做题现场，仅在编辑器内提示重试
+      if (state.phase !== 'work') return state;
+      return { ...state, submitError: action.message };
+    }
     case 'stepChecked': {
       if (state.phase !== 'work') return state;
       const steps = [...state.steps, { step: action.step, feedback: action.result.feedback }];

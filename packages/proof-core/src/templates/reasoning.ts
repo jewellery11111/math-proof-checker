@@ -94,10 +94,13 @@ export const reasoningTemplates: TemplateHandler[] = [
       const ps = tryParseStmt(slots.stmt, state, 'stmt');
       if (!ps.ok) return { feedback: ps.feedback };
       const feedback: ReturnType<typeof fb.ok>[] = [];
-      // 规则1：与当前目标一致（含蕴含壳/∃-witness 实例化，可借助已有事实）→ 完成目标
+      // 规则1：与当前目标一致（含蕴含壳/∃-witness 实例化）→ 完成目标；
+      // 事实实例化通道要求学生写下的正是目标原文（goal.claim，防无关断言判绿，审查 Critical #2）
+      const claimOriginal = goal.claim ?? goal.stmt;
       const direct = alphaEqual(ps.value, goal.stmt)
         || goalDischargeableWith(state, goal.stmt, ps.value)
-        || [...state.assumptions, ...state.assertions].some((f) => goalDischargeableWith(state, goal.stmt, f.stmt));
+        || (alphaEqualSym(ps.value, claimOriginal)
+          && [...state.assumptions, ...state.assertions].some((f) => goalDischargeableWith(state, goal.stmt, f.stmt)));
       const directViaDef = goal.stmt.kind === 'atom'
         ? (() => { const e = expandDefAtom(chapter, goal.stmt); return e !== null && alphaEqualSym(ps.value, e); })()
         : false;

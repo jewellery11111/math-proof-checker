@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { parseStmt, parseTerm, ParseError } from '../src/expr';
+import { freeStmtVars } from '../src/matcher';
 
 const env: Record<string, import('../src/types').Sort> = {
   a: 'Seq', ε: 'Real', s: 'Real', A: 'RSet', n: 'Nat', x: 'Real',
@@ -81,5 +82,15 @@ describe('区间与区间列项（Task 13 需要）', () => {
     const env2 = { ...env, I: 'IntSeq' as const };
     const t = parseTerm('I 的第 n 项', env2);
     expect(t).toEqual({ kind: 'apply', f: { kind: 'var', name: 'I', sort: 'IntSeq' }, arg: { kind: 'var', name: 'n', sort: 'Nat' } });
+  });
+});
+
+describe('量词作用域（审查 Important #6）', () => {
+  it('∀n:Nat, n≥0 且 n<5 → 量词体吃到底，两个合取支的 n 都被绑定', () => {
+    const s = parseStmt('∀n:Nat, n≥0 且 n<5', {});
+    expect(s.kind).toBe('forall');
+    if (s.kind !== 'forall') throw new Error('unreachable');
+    expect(s.body.kind).toBe('and');
+    expect(freeStmtVars(s)).not.toContain('n');
   });
 });

@@ -70,8 +70,9 @@ function alphaStmt(a0: Stmt, b0: Stmt, m: VarMap, symRel = false): boolean {
       if (a.args.length !== bb.args.length) return false;
       if (a.pred === bb.pred) {
         const normal = a.args.every((t, i) => alphaTerm(t, bb.args[i]!, m));
-        if (normal || !symRel || !IS_BUILTIN_REL(a.pred)) return normal;
-        // 对称模式下同谓词也可换序：eq(s₂,s₁) ≡ eq(s₁,s₂)
+        if (normal || !symRel || (a.pred !== 'eq' && a.pred !== 'ne')) return normal;
+        // 仅对称关系（eq/ne）在对称模式下可换序：eq(s₂,s₁) ≡ eq(s₁,s₂)；
+        // lt/gt/le/ge 换序是不同的命题（le(1,2) ≠ le(2,1)）
         return alphaTerm(a.args[0]!, bb.args[1]!, m) && alphaTerm(a.args[1]!, bb.args[0]!, m);
       }
       // 内建关系的对称形式（lt(x,y) ≡ gt(y,x) 等）

@@ -6,11 +6,12 @@ import type { ExerciseView } from '../api';
 import type { StepRecord } from '../store';
 import { StepBlock } from './StepBlock';
 
-export function ProofEditor({ current, proofState, steps, done, onSubmit, onBack }: {
+export function ProofEditor({ current, proofState, steps, done, submitError, onSubmit, onBack }: {
   current: ExerciseView;
   proofState: ProofState;
   steps: StepRecord[];
   done: boolean;
+  submitError?: string;
   onSubmit: (step: Step) => void;
   onBack: () => void;
 }) {
@@ -48,6 +49,7 @@ export function ProofEditor({ current, proofState, steps, done, onSubmit, onBack
               <span className="warn-text">（须先声明情况：{stmtToZh(topGoal!.requiresCaseDecl!)}）</span>
             )}
           </div>
+          {submitError && <p className="error-text">⚠ {submitError}（你的证明现场已保留，可直接再次提交）</p>}
           <div className="template-row">
             <select value={templateId} onChange={(e) => { setTemplateId(e.target.value); setSlotValues({}); }}>
               <option value="">— 选择句式 —</option>

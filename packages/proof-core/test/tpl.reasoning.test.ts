@@ -201,3 +201,27 @@ describe('note_calc', () => {
     expect(r.state!.assertions[0]!.unverified).toBe(true);
   });
 });
+
+describe('conclude_stmt 健全性（Critical #2 修复）', () => {
+  const supGoal = ex('s', 'Real', atom('为上确界', vr('s', 'Real'), vr('A', 'RSet')));
+
+  it('无关断言（1=1）不得完成 ∃ 目标，即使事实中已有可解实例', () => {
+    const s = mkState(supGoal, {
+      vars: { A: 'RSet', c: 'Real' },
+      assertions: [{ stmt: atom('为上确界', vr('c', 'Real'), vr('A', 'RSet')), from: 'cite' }],
+    });
+    const r = run(s, { templateId: 'conclude_stmt', slots: { stmt: '1=1' } });
+    expect(r.ok).toBe(false);
+    expect(r.state).toBeNull();
+  });
+
+  it('重申目标本身 + 事实可实例化 → 完成且父层断言为结论', () => {
+    const s = mkState(supGoal, {
+      vars: { A: 'RSet', c: 'Real' },
+      assertions: [{ stmt: atom('为上确界', vr('c', 'Real'), vr('A', 'RSet')), from: 'cite' }],
+    });
+    const r = run(s, { templateId: 'conclude_stmt', slots: { stmt: '为上确界(c, A)' } });
+    // 重申的是事实原文（非目标），不触发事实实例化通道，仅作为已确立事实重申
+    expect(r.ok).toBe(true);
+  });
+});

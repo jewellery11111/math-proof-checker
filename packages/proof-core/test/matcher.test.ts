@@ -87,7 +87,8 @@ describe('alphaEqualSym 同谓词换序', () => {
     expect(alphaEqualSym(eqS(vr('s₂','Real'), vr('s₁','Real')), eqS(vr('s₁','Real'), vr('s₂','Real')))).toBe(true);
     expect(alphaEqual(eqS(vr('s₂','Real'), vr('s₁','Real')), eqS(vr('s₁','Real'), vr('s₂','Real')))).toBe(false);
   });
-  it('gt(x,y) ≡ gt(y,x)（仅对称模式）', () => {
-    expect(alphaEqualSym(gt(vr('x','Real'), vr('y','Real')), gt(vr('y','Real'), vr('x','Real')))).toBe(true);
+  it('非对称关系同谓词换序不成立：gt(x,y) ≢ gt(y,x)', () => {
+    expect(alphaEqualSym(gt(vr('x','Real'), vr('y','Real')), gt(vr('y','Real'), vr('x','Real')))).toBe(false);
+    expect(alphaEqualSym(le(vr('x','Real'), vr('y','Real')), le(vr('y','Real'), vr('x','Real')))).toBe(false);
   });
 });
