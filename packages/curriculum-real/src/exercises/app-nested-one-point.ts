@@ -33,8 +33,6 @@ export const appNestedOnePoint = defineExercise({
     { templateId: 'note_calc', slots: { eq: '∃N:Nat, 区间长小于(I, N, |c₁−c₂|)' } },
     { templateId: 'obtain_exists', slots: { var: 'N', stmt: '区间长小于(I, N, |c₁−c₂|)' } },
     { templateId: 'note_calc', slots: { eq: 'c₁=c₂' } },
-    { templateId: 'contradiction_end', slots: {} },
-    { templateId: 'conclude_stmt', slots: { stmt: 'c₁=c₂' } },
   ],
   mistakes: [
     {

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { alphaEqual, substStmt, conjuncts, negationOf, instantiateForall, instancePremisesConclusion, freeStmtVars } from '../src/matcher';
+import { alphaEqual, alphaEqualSym, substStmt, conjuncts, negationOf, instantiateForall, instancePremisesConclusion, freeStmtVars } from '../src/matcher';
 import type { TheoremLike } from '../src/matcher';
-import { fa, gt, le, ge, vr, num, atom, andS, ap, notS } from '../src/statement';
+import { fa, gt, le, ge, vr, num, atom, andS, ap, notS, eqS } from '../src/statement';
 
 describe('alphaEqual', () => {
   it('绑定变量重命名等价（aₙ 对 aₘ）', () => {
@@ -79,5 +79,15 @@ describe('freeStmtVars', () => {
   it('自由变量收集（量词绑定不进）', () => {
     const s = fa('n', 'Nat', le(ap(vr('a', 'Seq'), vr('n', 'Nat')), vr('M', 'Real')));
     expect(freeStmtVars(s).sort()).toEqual(['M', 'a']);
+  });
+});
+
+describe('alphaEqualSym 同谓词换序', () => {
+  it('eq(s₂,s₁) ≡ eq(s₁,s₂)（仅对称模式）', () => {
+    expect(alphaEqualSym(eqS(vr('s₂','Real'), vr('s₁','Real')), eqS(vr('s₁','Real'), vr('s₂','Real')))).toBe(true);
+    expect(alphaEqual(eqS(vr('s₂','Real'), vr('s₁','Real')), eqS(vr('s₁','Real'), vr('s₂','Real')))).toBe(false);
+  });
+  it('gt(x,y) ≡ gt(y,x)（仅对称模式）', () => {
+    expect(alphaEqualSym(gt(vr('x','Real'), vr('y','Real')), gt(vr('y','Real'), vr('x','Real')))).toBe(true);
   });
 });
