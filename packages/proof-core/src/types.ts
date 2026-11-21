@@ -1,6 +1,10 @@
 // 陈述 DSL 核心类型（spec §4.2）
 
-export type Sort = 'Real' | 'Nat' | 'Seq' | 'RSet' | 'IntSeq' | 'Cover';
+// Sort：v2 加法扩展（确界/区间/区间列等，spec §3.2）
+export type Sort =
+  | 'Real' | 'Nat' | 'Seq' | 'RSet' | 'IntSeq' | 'Cover'
+  | 'RealPos' | 'Rat' | 'RatPos' | 'NatPos' | 'Int'
+  | 'Intv' | 'IntvOpen' | 'IntvClosed' | 'IntvSeq' | 'IntvSeqOpen' | 'IntvSeqClosed';
 
 export type Term =
   | { kind: 'var'; name: string; sort: Sort }
@@ -9,7 +13,8 @@ export type Term =
   | { kind: 'abs'; inner: Term }
   | { kind: 'binop'; op: 'plus' | 'minus' | 'times' | 'div'; left: Term; right: Term }
   | { kind: 'rangeOf'; seq: Term }
-  | { kind: 'interval'; lo: Term; hi: Term }
+  | { kind: 'interval'; lo: Term; hi: Term; clo?: 'open' | 'closed' | 'leftOpen' | 'rightOpen' }
+  | { kind: 'pow'; base: Term; exp: Term }
   | { kind: 'apply'; f: Term; arg: Term }
   | { kind: 'setComp'; v: { name: string; sort: Sort }; body: Stmt };
 
