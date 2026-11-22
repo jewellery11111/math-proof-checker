@@ -90,7 +90,16 @@ export function canonQuant(s: Stmt): Stmt {
   }
 }
 
-export function matchEstablished(target: Stmt, facts: EstablishedFact[], st: LedgerState): MatchResult | null {
+/**
+ * depth：仅守卫消解递归（规则 6 内对后卫的再匹配）使用的深度上限——
+ * 走查例 1 步骤 9 实证：目标 ∃m(m>s-1) 的候选子项 m 使 s.r 的后卫 b>0 代入后变为 m>0，
+ * 对它再做规则 6 又会在同一事实同一候选上产出同一后卫 → 无限递归（RangeError）。
+ * 深度上限不改变任何「能命中」的匹配（既有 202 用例从不递归），只让不可满足的后卫
+ * 保守地视为未消解；走查步骤 9 的正确路径（候选 1：后卫 1>0 平凡真）不受影响。
+ */
+const GUARD_DEPTH_MAX = 2;
+
+export function matchEstablished(target: Stmt, facts: EstablishedFact[], st: LedgerState, depth = 0): MatchResult | null {
   // 规则 1–3：改名一致 / 关系对称 / 双重否定（alphaEqualSym 内置）
   for (const f of facts) {
     if (alphaEqualSym(target, f.stmt)) return { propId: f.propId, via: '一致' };
@@ -117,7 +126,7 @@ export function matchEstablished(target: Stmt, facts: EstablishedFact[], st: Led
       let inst = substStmt(f.stmt.body, { [v]: t });
       if (inst.kind === 'implies') {
         const g = inst.antecedent;
-        if (trivialGuard(g) || matchEstablished(g, facts, st) !== null) inst = inst.consequent;
+        if (trivialGuard(g) || (depth < GUARD_DEPTH_MAX && matchEstablished(g, facts, st, depth + 1) !== null)) inst = inst.consequent;
       }
       if (alphaEqualSym(target, inst)) return { propId: f.propId, via: `全称消去（${v}:=${termKey(t)}）` };
     }

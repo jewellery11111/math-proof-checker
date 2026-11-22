@@ -53,7 +53,10 @@ function termVars(st: LedgerState, t: Term, acc: string[] = []): string[] {
 /** bound/ref 参数的合法性：变量存在、激活、排序一致 */
 function checkVarParams(st: LedgerState, params: ParamDecl[], formula: Stmt): HandlerResult | null {
   for (const p of params) {
-    if (p.kind !== 'ref' && p.kind !== 'bound') continue;
+    // 简报订正（走查例 1 步骤 5）：`ℝ *M=x0`（M 为新名字）按 spec §3.2 是「命题内新建现有变量」
+    // 的合法形式，bound 名不要求先在账本——bound 的实际约束（初始化项引用的变量存在且激活、
+    // 排序一致）由下面第二段循环承担；这里只保留 ref 的「已存在/激活/排序」检查
+    if (p.kind !== 'ref') continue;
     const ve = st.vars[p.name];
     if (ve === undefined) return err('E1_UNINTRODUCED_VAR', { name: p.name });
     if (!ve.active) return err('E1_VAR_INACTIVE', { name: p.name, reason: '该变量尚未由非灰命题激活（或随反证分支作废）。' });
@@ -88,7 +91,9 @@ export function applyDecl(st: LedgerState, name: string, params: ParamDecl[], fo
   if (bad !== null) return bad;
   let out = st;
   for (const p of params) {
-    if (p.kind === 'new' && out.vars[p.name] === undefined) {
+    // spec §3.2：`*新名字`（含 *M=expr 的 bound 名）声明时入变量表（灰，待激活）；
+    // 名字已存在（如先行构造/引用现有变量的 ref 名）则保持原状
+    if ((p.kind === 'new' || p.kind === 'bound') && out.vars[p.name] === undefined) {
       out = declareVar(out, { name: p.name, sort: p.sort, active: false, initTerm: p.initTerm, props: [] });
     }
   }

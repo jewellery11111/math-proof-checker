@@ -4,7 +4,7 @@ import { fb } from '../feedback';
 import { v2Msg } from './messages';
 import type { LedgerState, PropColor } from './types';
 import { assertedForm } from './types';
-import { recordEdge, setColor } from './ledger';
+import { recordEdge, setColor, activateVar } from './ledger';
 import { establishedFacts, matchEstablished, negationPair, supLeastMatch, canonQuant, type EstablishedFact } from './audit';
 import type { CexDetail, SemanticAuditor } from './auditor';
 
@@ -70,6 +70,14 @@ export function judge(
     const best = colors.reduce((a, b) => (COLOR_RANK[b!] > COLOR_RANK[a!] ? b : a), 'gray' as PropColor);
     const cur = st.props[conclusion]!.color;
     if (COLOR_RANK[best] > COLOR_RANK[cur]) out = setColor(out, conclusion, best);
+  }
+  // 承载命题变非灰时激活其 * 新变量（spec §3.2 变量表规则；§10 步骤 9「M1 蓝，m 激活」）——
+  // 与 refute.ts 对反设命题的同款处理一致；已激活的变量不重绑 activatedBy（规则 8 见证归属不变）
+  if (out.props[conclusion]!.color !== 'gray') {
+    for (const prm of out.props[conclusion]!.params) {
+      const ve = out.vars[prm.name];
+      if (prm.kind === 'new' && ve !== undefined && !ve.active) out = activateVar(out, prm.name, conclusion);
+    }
   }
   const feedback = [fb.ok('OK_STEP', `推导成立：(${premises.join(')∩(')})⟹(${conclusion})。本步用到：${used.join('、')}。`)];
   return { state: out, feedback, ok: true, usedPropIds: used };
