@@ -21,6 +21,9 @@ export interface TheoremFnDef {
   };
 }
 
+/** 尾部下标串（数字/₊/字母，与 parse.ts NAME_CHARS 的下标集一致） */
+const SUB_TAIL = /[₀-₉₊ₐ-ₜ]+$/;
+
 /** 模板替换：把 {名} 直接文本替换为 arg 的 termKey 文本后解析 */
 export function tpl(text: string, subs: Subs): Stmt {
   let s = text;
@@ -29,6 +32,17 @@ export function tpl(text: string, subs: Subs): Stmt {
     s = s.split(`{${k}}`).join(v.text);
     env[v.text] = v.sort;           // 替换后的名可解析
     env[k] = v.sort;                // 模板残留名兜底可解析
+  }
+  // 未提供 argSpec 的下标族残留（cauchy 前提的 {aₘ} 在用）：按 seq 下标约定（aₘ 与 aₙ 同族
+  // 通项、指标不同），去尾下标补 ₙ 命中某 argSpec 时，保留字面名并授予基名排序让解析放行；
+  // 命不中的残留照旧原样交给解析器报错
+  for (const m of [...s.matchAll(/\{([^{}]+)\}/g)]) {
+    const name = m[1]!;
+    const hit = subs[name.replace(SUB_TAIL, '') + 'ₙ'];
+    if (hit !== undefined) {
+      s = s.split(`{${name}}`).join(name);
+      env[name] = hit.sort;
+    }
   }
   const r = parseFormula(s, env);
   if (!r.ok) throw new Error(`定理命题模板解析失败：${s}：${r.reason}`);
@@ -129,6 +143,54 @@ export const THEOREM_FNS: Record<string, TheoremFnDef> = {
       // 简报笔误订正：a 是本模板 ∃ℝ a 自绑定的量词变量，写纯文本（原 {a} 无对应 argSpec，
       // 且若传入 'a' 参数会与量词重名检查冲突；同模板 conclusion 的 M/m 均为纯文本，可互证）
       premise: (s) => tpl('∃ℝ a, lim({aₙ})=a', s),
+    },
+  },
+  wei: {
+    id: 'wei', zhName: 'Weierstrass定理', outSort: 'Seq',
+    argSpecs: [{ label: 'aₙ', sorts: ['Seq'] }],
+    conditions: (s) => [tpl('∃ℝ M, ∃ℝ m, ∀ℕ n, m≤{aₙ} ∩ {aₙ}≤M', s)],
+    outputs: (s) => ({
+      varSort: 'Seq',
+      props: [{ key: 'r', formula: tpl('∃ℝ L, lim({out})=L', s) }],
+    }),
+  },
+  comp: {
+    id: 'comp', zhName: '实数完备性定理', outSort: 'Real',
+    argSpecs: [{ label: 'A', sorts: ['RSet'] }, { label: 'B', sorts: ['RSet'] }],
+    conditions: (s) => [
+      tpl('∀ℝ x, ∀ℝ y, x∈{A} ∩ y∈{B} ⟶ x≤y', s),
+      tpl('∃ℝ x, x∈{A}', s),
+      tpl('∃ℝ y, y∈{B}', s),
+    ],
+    outputs: (s) => ({
+      varSort: 'Real',
+      props: [{ key: 'r', formula: tpl('∀ℝ x, ∀ℝ y, x∈{A} ∩ y∈{B} ⟶ x≤{out} ∩ {out}≤y', s) }],
+    }),
+  },
+  select: {
+    id: 'select', zhName: '选择公理', outSort: 'Real',
+    argSpecs: [{ label: 'I', sorts: ['RSet', 'Intv', 'IntvOpen', 'IntvClosed'] }],
+    conditions: (s) => [tpl('card({I})>0', s)],        // 5.1.3 条件；card 走注意语句黄通道声明
+    outputs: (s) => ({ varSort: 'Real', props: [{ key: 'r', formula: tpl('{out}∈{I}', s) }] }),
+  },
+  // 族并 ∪ₙ₌₁^N 的语法增强推迟到 UI 计划；5.1.11 以谓词 covered（有限子覆盖）/coveredAll（无穷覆盖）承载
+  finite_cover: {
+    id: 'finite_cover', zhName: '有限覆盖定理', outSort: null,
+    argSpecs: [{ label: 'I', sorts: ['Intv', 'IntvClosed'] }, { label: 'Iₙ', sorts: ['IntvSeqOpen', 'IntvSeq'] }],
+    judged: {
+      conclusion: (s) => tpl('covered({I},{Iₙ})', s),
+      premise: (s) => tpl('coveredAll({I},{Iₙ})', s),
+    },
+  },
+  cauchy: {
+    id: 'cauchy', zhName: 'Cauchy收敛准则', outSort: null,
+    argSpecs: [{ label: 'aₙ', sorts: ['Seq'] }],
+    judged: {
+      // {aₘ} 无对应 argSpec（指标 m 由 ∀ℕ m 绑定的通项名）——tpl 的下标族残留规则按基名 aₙ
+      // 授序放行（本文件 tpl 内注释）
+      premise: (s) => tpl('∀ℝ ε>0, ∃ℕ N, ∀ℕ n, ∀ℕ m, n>N ∩ m>N ⟶ abs({aₙ}-{aₘ})<ε', s),
+      conclusion: (s) => tpl('∃ℝ a, lim({aₙ})=a', s),
+      bidirectional: true,
     },
   },
 };

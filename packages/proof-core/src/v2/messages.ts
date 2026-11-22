@@ -8,6 +8,8 @@ export const V2_TEMPLATES: Record<string, string> = {
   // 控制器裁决（Task 8 遗留顺带补）：decl.ts 的 err() 走 v2Msg，缺这两条时界面显示裸码
   E1_DUP_VAR: '变量「{name}」已存在，请换一个名字，避免遮蔽。',
   E1_UNINTRODUCED_VAR: '变量「{name}」尚未引入。',
+  // Task 12：定理函数参数无法解析/排序不符（白名单/前提缺失沿用 v1 的 E2_THEOREM_NOT_ALLOWED / E2_PRECONDITION_MISSING）
+  E2_FN_ARG_BAD: '「{thm}」的参数不合法：{reason}',
   E5_UNKNOWN_PROP: '命题「{id}」尚未声明。',
   E5_SELF_REFERENCE: '（{id}）⟹（{id}）是自环，不构成推导。',
   E5_PREMISE_CONTRADICTION: '{reason}',

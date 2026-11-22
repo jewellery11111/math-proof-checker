@@ -1,0 +1,94 @@
+import { describe, it, expect } from 'vitest';
+import { mkLedger, noAuditor } from './helpers';
+import { applyDecl, applyConstruct } from '../../src/v2/decl';
+import { applyNotice } from '../../src/v2/notice';
+import { applyTheoremFn, applyJudgedFn } from '../../src/v2/theoremfn';
+import { setColor, activateVar } from '../../src/v2/ledger';
+import { atom, vr, num, fa, ex, ge, le, gt, eqS, andS } from '../../src/statement';
+import { substStmt } from '../../src/matcher';
+import type { Term } from '../../src/types';
+
+const limOf = (seq: Term, rhs: Term) => eqS({ kind: 'apply', f: { kind: 'const', name: 'lim', sort: 'RSet' }, arg: seq }, rhs);
+
+function supScenario() {
+  let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['sup'] });
+  // S：(ℝ *x0) ∀ℕ n, x0≥n → 蓝 → x0 激活
+  st = applyDecl(st, 'S', [{ name: 'x0', sort: 'Real', kind: 'new' }], fa('n', 'Nat', ge(vr('x0', 'Real'), vr('n', 'Nat')))).state ?? st;
+  st = setColor(st, 'S', 'blue');
+  st = activateVar(st, 'x0', 'S');
+  // 简报笔误订正：bound 参数的合法性要求名字已在现有变量（decl.ts checkVarParams）——
+  // 先裸构造 M（立即激活），U 的 *M=x0 才能过检
+  st = applyConstruct(st, { name: 'M', sort: 'Real', kind: 'new' }).state ?? st;
+  // U：(ℝ *M=x0) ∀ℕ t, t≤M —— M 绑定代入后为 ∀ℕ t, t≤x0
+  st = applyDecl(st, 'U', [{ name: 'M', sort: 'Real', kind: 'bound', initTerm: vr('x0', 'Real') }],
+    substStmt(fa('t', 'Nat', le(vr('t', 'Nat'), vr('M', 'Real'))), { M: vr('x0', 'Real') })).state ?? st;
+  // 简报笔误订正：用例 ① 的期望色「U 蓝 > N1 黄 → 蓝」要求 U 非灰（灰命题不入前提匹配池）
+  st = setColor(st, 'U', 'blue');
+  // N1：1∈ℕ 注意语句 → 黄
+  st = applyDecl(st, 'N1', [], atom('in', num('1'), vr('ℕ', 'RSet'))).state ?? st;
+  st = applyNotice(st, noAuditor, 'N1').state ?? st;
+  return st;
+}
+
+describe('applyTheoremFn 四道关卡', () => {
+  it('① 全通过：s 激活，s.p 继承条件命题色（U 蓝 > N1 黄 → 蓝）', () => {
+    const r = applyTheoremFn(supScenario(), noAuditor, 'sup', ['set ℕ'], 's', ['U', 'N1']);
+    expect(r.ok).toBe(true);
+    const st = r.state!;
+    expect(st.vars['s']!.active).toBe(true);
+    expect(st.props['s.p']!.color).toBe('blue');
+    expect(st.props['s.p']!.owner).toBe('s');
+    expect(st.props['s.r']!.color).toBe('blue');
+  });
+  it('② 白名单外 → E2_THEOREM_NOT_ALLOWED', () => {
+    const st = supScenario();
+    const stripped = { ...st, cfg: { ...st.cfg, allowedTheoremFns: [] } };
+    const r = applyTheoremFn(stripped, noAuditor, 'sup', ['set ℕ'], 's', ['U', 'N1']);
+    expect(r.feedback[0]!.code).toBe('E2_THEOREM_NOT_ALLOWED');
+  });
+  it('③ 前提缺失（少给一条）→ E2_PRECONDITION_MISSING', () => {
+    const r = applyTheoremFn(supScenario(), noAuditor, 'sup', ['set ℕ'], 's', ['N1']);
+    expect(r.ok).toBe(false);
+    expect(r.feedback[0]!.code).toBe('E2_PRECONDITION_MISSING');
+  });
+  it('④ arc 无独立条件命题 → 输出绿，公式 a*n>M', () => {
+    let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['arc'] });
+    st = applyConstruct(st, { name: 'M', sort: 'Real', kind: 'new' }).state ?? st;
+    const r = applyTheoremFn(st, noAuditor, 'arc', ['2', 'M'], 'n', []);
+    expect(r.ok).toBe(true);
+    expect(r.state!.props['n.r']!.color).toBe('green');
+    // 简报笔误订正：2*n 是算术项——解析为 binop times，不是谓词原子（statement.ts 无 times 谓词）
+    expect(r.state!.props['n.r']!.formula).toEqual(atom('gt', { kind: 'binop', op: 'times', left: num('2'), right: vr('n', 'Nat') }, vr('M', 'Real')));
+  });
+});
+
+describe('applyJudgedFn 判定型', () => {
+  function judgedScenario() {
+    let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['conv_bounded'] });
+    st = applyConstruct(st, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st;
+    st = applyDecl(st, 'Q', [], ex('a', 'Real', limOf(vr('aₙ', 'Seq'), vr('a', 'Real')))).state ?? st;
+    st = setColor(st, 'Q', 'green');
+    st = applyDecl(st, 'P', [], ex('M', 'Real', ex('m', 'Real', fa('n', 'Nat', andS(le(vr('m', 'Real'), vr('aₙ', 'Seq')), le(vr('aₙ', 'Seq'), vr('M', 'Real'))))))).state ?? st;
+    return st;
+  }
+  it('⑤ conv_bounded：前提 Q 绿 → 结论 P 继承绿并记边', () => {
+    const r = applyJudgedFn(judgedScenario(), noAuditor, 'conv_bounded', 'P', 'Q', ['aₙ']);
+    expect(r.ok).toBe(true);
+    const st = r.state!;
+    expect(st.props['P']!.color).toBe('green');
+    expect(st.edges.some((e) => e.premises.includes('Q') && e.conclusion === 'P')).toBe(true);
+  });
+  it('⑥ 前提侧不匹配 → E2_PRECONDITION_MISSING', () => {
+    let st = judgedScenario();
+    st = setColor(st, 'Q', 'gray');
+    st = setColor(st, 'Q', 'yellow');  // 黄但内容不变——改用另一条不匹配前提
+    let st2 = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['conv_bounded'] });
+    st2 = applyConstruct(st2, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st2;
+    st2 = applyDecl(st2, 'Q2', [], gt(vr('aₙ', 'Seq'), num('0'))).state ?? st2;
+    st2 = setColor(st2, 'Q2', 'green');
+    st2 = applyDecl(st2, 'P', [], ex('M', 'Real', ex('m', 'Real', fa('n', 'Nat', andS(le(vr('m', 'Real'), vr('aₙ', 'Seq')), le(vr('aₙ', 'Seq'), vr('M', 'Real'))))))).state ?? st2;
+    const r = applyJudgedFn(st2, noAuditor, 'conv_bounded', 'P', 'Q2', ['aₙ']);
+    expect(r.ok).toBe(false);
+    expect(r.feedback[0]!.code).toBe('E2_PRECONDITION_MISSING');
+  });
+});
