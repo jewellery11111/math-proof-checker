@@ -1,8 +1,11 @@
 import type { LedgerConfig, LedgerState, PropColor, PropEntry } from '../../src/v2/types';
 import { initLedger } from '../../src/v2/types';
 import { gt, vr } from '../../src/statement';
+import { stubAuditor } from '../../src/v2/auditor';
+import type { SemanticAuditor } from '../../src/v2/auditor';
 
-// 注：stubAuditor / noAuditor 临时移除（v2/auditor 属 Task 6，届时恢复导出）。
+export const noAuditor: SemanticAuditor = stubAuditor;
+
 export const emptyCfg: LedgerConfig = { conditionGroups: [], conclusionGroups: [], allowedTheoremFns: [] };
 
 export function mkLedger(cfg: Partial<LedgerConfig> = {}): LedgerState {
