@@ -5,11 +5,18 @@ export const V2_TEMPLATES: Record<string, string> = {
   E1_DUP_PROP: '命题名「{name}」已被占用，请换一个名字。',
   E1_VAR_INACTIVE: '变量「{name}」当前不可用：{reason}',
   E1_VAR_SORT: '变量「{name}」的排序应为「{expected}」，而不是「{given}」。',
+  // 控制器裁决（Task 8 遗留顺带补）：decl.ts 的 err() 走 v2Msg，缺这两条时界面显示裸码
+  E1_DUP_VAR: '变量「{name}」已存在，请换一个名字，避免遮蔽。',
+  E1_UNINTRODUCED_VAR: '变量「{name}」尚未引入。',
   E5_UNKNOWN_PROP: '命题「{id}」尚未声明。',
   E5_SELF_REFERENCE: '（{id}）⟹（{id}）是自环，不构成推导。',
   E5_PREMISE_CONTRADICTION: '{reason}',
   E5_AUDIT_FAILED: '推导不成立{cex}：({premises})⟹({conclusion})。',
   E5_NOT_AUDITABLE: '该推导无法审计（超出可判定域）。可将结论改用注意语句标黄，或改写命题。',
+  E6_COND_NOT_RECAP: '「依题意」不通过：{reason}',
+  E6_BRANCH_EXISTS: '{reason}',
+  E6_REFUTE_NOT_NEGATION: '「{negate}」不是「{target}」的经典否定。{hint}',
+  W_ALREADY_GREEN: '{reason}',
 };
 export function v2Msg(code: string, vars: Record<string, string>): string {
   const tpl = V2_TEMPLATES[code];

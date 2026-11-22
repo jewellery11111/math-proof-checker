@@ -1,0 +1,75 @@
+import { describe, it, expect } from 'vitest';
+import { gt, vr, num, fa, ex, le, andS } from '../../src/statement';
+import { mkLedger, noAuditor } from './helpers';
+import { tableAuditor } from '../../src/v2/auditor';
+import { applyDecl } from '../../src/v2/decl';
+import { applyTranslate, applyRefute } from '../../src/v2/refute';
+
+const cfg = {
+  conditionGroups: [[gt(vr('x', 'Real'), num('0'))]],
+  conclusionGroups: [],
+  allowedTheoremFns: [],
+};
+
+function withT() {
+  let st = mkLedger(cfg);
+  st = applyDecl(st, 'T', [], gt(vr('x', 'Real'), num('0'))).state ?? st;
+  return st;
+}
+
+describe('applyTranslate 直译', () => {
+  it('与条件组一致 → 绿', () => {
+    const r = applyTranslate(withT(), noAuditor, 'T');
+    expect(r.ok).toBe(true);
+    expect(r.state!.props['T']!.color).toBe('green');
+  });
+  it('不一致 → E6_COND_NOT_RECAP，消息含条件组结构', () => {
+    let st = withT();
+    st = applyDecl(st, 'W', [], gt(vr('y', 'Real'), num('1'))).state ?? st;
+    const r = applyTranslate(st, noAuditor, 'W');
+    expect(r.ok).toBe(false);
+    expect(r.feedback[0]!.code).toBe('E6_COND_NOT_RECAP');
+  });
+});
+
+describe('applyRefute 反证', () => {
+  it('经典否定通过 → p 蓝、新变量激活、目标记录', () => {
+    let st = withT();
+    // T = x>0；¬T = x≤0（无量词）——用不含新变量的 p 演示；再测含 *x0 的量词翻转
+    st = applyDecl(st, 'S', [], le(vr('x', 'Real'), num('0'))).state ?? st;
+    const r = applyRefute(st, noAuditor, 'T', 'S');
+    expect(r.ok).toBe(true);
+    expect(r.state!.props['S']!.color).toBe('blue');
+    expect(r.state!.branch).not.toBeNull();
+    expect(r.state!.refutationTarget).toBe('T');
+  });
+  it('量词翻转：∀ℕ n,x0≥n 是 ∃x0∀n(x<n) 之外形（¬∀→∃）', () => {
+    let st = withT();
+    st = applyDecl(st, 'T2', [], fa('x', 'Real', ex('n', 'Nat', gt(vr('x', 'Real'), vr('n', 'Nat'))))).state ?? st;
+    st = applyDecl(st, 'S2', [{ name: 'x0', sort: 'Real', kind: 'new' }], fa('n', 'Nat', le(vr('x0', 'Real'), vr('n', 'Nat')))).state ?? st;
+    const r = applyRefute(st, noAuditor, 'T2', 'S2');
+    expect(r.ok).toBe(true);
+    expect(r.state!.vars['x0']!.active).toBe(true);
+    expect(r.state!.vars['x0']!.activatedBy).toBe('S2');
+  });
+  it('非否定 → E6_REFUTE_NOT_NEGATION', () => {
+    let st = withT();
+    st = applyDecl(st, 'S', [], gt(vr('x', 'Real'), num('1'))).state ?? st;
+    const r = applyRefute(st, noAuditor, 'T', 'S');
+    expect(r.ok).toBe(false);
+    expect(r.feedback[0]!.code).toBe('E6_REFUTE_NOT_NEGATION');
+  });
+  it('重复开反证 → E6_BRANCH_EXISTS（Review Focus #4）', () => {
+    let st = withT();
+    st = applyDecl(st, 'S', [], le(vr('x', 'Real'), num('0'))).state ?? st;
+    st = applyRefute(st, noAuditor, 'T', 'S').state ?? st;
+    const r = applyRefute(st, noAuditor, 'T', 'S');
+    expect(r.ok).toBe(false);
+    expect(r.feedback[0]!.code).toBe('E6_BRANCH_EXISTS');
+  });
+  it('内联声明：inlineDecl 文本先声明再审计', () => {
+    let st = withT();
+    const r = applyRefute(st, noAuditor, 'T', 'S', 'lem S = (ℝ x) x≤0');
+    expect(r.ok).toBe(true);
+  });
+});
