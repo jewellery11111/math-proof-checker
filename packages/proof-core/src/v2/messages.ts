@@ -2,6 +2,9 @@
 import { mkMsg } from '../feedback';
 export { mkMsg };
 export const V2_TEMPLATES: Record<string, string> = {
+  E1_DUP_PROP: '命题名「{name}」已被占用，请换一个名字。',
+  E1_VAR_INACTIVE: '变量「{name}」当前不可用：{reason}',
+  E1_VAR_SORT: '变量「{name}」的排序应为「{expected}」，而不是「{given}」。',
   E5_UNKNOWN_PROP: '命题「{id}」尚未声明。',
   E5_SELF_REFERENCE: '（{id}）⟹（{id}）是自环，不构成推导。',
   E5_PREMISE_CONTRADICTION: '{reason}',
