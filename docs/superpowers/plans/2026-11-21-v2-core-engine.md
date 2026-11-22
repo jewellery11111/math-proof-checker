@@ -2329,7 +2329,7 @@ describe('矛盾语句四步链', () => {
   it('1. 全程：分枝内蓝事实 → 矛盾 → T 绿、分枝回滚（含反设 S 与见证变量）', () => {
     let st = refuted();
     st = applyDecl(st, 'J3', [], gt(vr('x0', 'Real'), vr('s', 'Real'))).state ?? st;
-    st = applyDecl(st, 'J4', [], le(vr('s', 'Real'), vr('x0', 'Real'))).state ?? st;
+    st = applyDecl(st, 'J4', [], le(vr('x0', 'Real'), vr('s', 'Real'))).state ?? st;
     st = setColor(st, 'J3', 'blue');
     st = setColor(st, 'J4', 'blue');
     const r = applyContradiction(st, 'J3', 'J4', 'T');
@@ -2345,7 +2345,7 @@ describe('矛盾语句四步链', () => {
   it('2. 黄传播（裁决三.3）：矛盾对含黄侧 → lem a 黄 + 角标', () => {
     let st = refuted();
     st = applyDecl(st, 'J3', [], gt(vr('x0', 'Real'), vr('s', 'Real'))).state ?? st;
-    st = applyDecl(st, 'J4', [], le(vr('s', 'Real'), vr('x0', 'Real'))).state ?? st;
+    st = applyDecl(st, 'J4', [], le(vr('x0', 'Real'), vr('s', 'Real'))).state ?? st;
     st = setColor(st, 'J3', 'yellow');
     st = setColor(st, 'J4', 'blue');
     const r = applyContradiction(st, 'J3', 'J4', 'T');
@@ -2361,7 +2361,7 @@ describe('矛盾语句四步链', () => {
     let st = refuted();
     st = applyDecl(st, 'T2', [], gt(vr('x0', 'Real'), num('0'))).state ?? st;
     st = applyDecl(st, 'J3', [], gt(vr('x0', 'Real'), vr('s', 'Real'))).state ?? st;
-    st = applyDecl(st, 'J4', [], le(vr('s', 'Real'), vr('x0', 'Real'))).state ?? st;
+    st = applyDecl(st, 'J4', [], le(vr('x0', 'Real'), vr('s', 'Real'))).state ?? st;
     st = setColor(st, 'J3', 'blue');
     st = setColor(st, 'J4', 'blue');
     const r = applyContradiction(st, 'J3', 'J4', 'T2');
@@ -2370,7 +2370,7 @@ describe('矛盾语句四步链', () => {
   it('5. 一侧灰 → E6_CONTRA_GRAY', () => {
     let st = refuted();
     st = applyDecl(st, 'J3', [], gt(vr('x0', 'Real'), vr('s', 'Real'))).state ?? st;
-    st = applyDecl(st, 'J4', [], le(vr('s', 'Real'), vr('x0', 'Real'))).state ?? st;
+    st = applyDecl(st, 'J4', [], le(vr('x0', 'Real'), vr('s', 'Real'))).state ?? st;
     st = setColor(st, 'J3', 'blue');
     const r = applyContradiction(st, 'J3', 'J4', 'T');
     expect(r.feedback[0]!.code).toBe('E6_CONTRA_GRAY');
@@ -2398,7 +2398,7 @@ describe('矛盾语句四步链', () => {
   it('9. 泄漏检查（Review Focus #3）：分枝关闭后 x0 已删除，引用被拒', () => {
     let st = refuted();
     st = applyDecl(st, 'J3', [], gt(vr('x0', 'Real'), vr('s', 'Real'))).state ?? st;
-    st = applyDecl(st, 'J4', [], le(vr('s', 'Real'), vr('x0', 'Real'))).state ?? st;
+    st = applyDecl(st, 'J4', [], le(vr('x0', 'Real'), vr('s', 'Real'))).state ?? st;
     st = setColor(st, 'J3', 'blue');
     st = setColor(st, 'J4', 'blue');
     const out = applyContradiction(st, 'J3', 'J4', 'T').state!;
@@ -3286,13 +3286,9 @@ function aud() {
   const j1 = ex('m', 'Nat', gt(bin('plus', vr('m', 'Nat'), num('1')), vr('s', 'Real')));
   const S = ex('x0', 'Real', fa('n', 'Nat', ge(vr('x0', 'Real'), vr('n', 'Nat'))));
   const U = fa('t', 'Nat', le(vr('t', 'Nat'), vr('x0', 'Real')));
-  const J1 = ex('m', 'Nat', gt(bin('plus', vr('m', 'Nat'), num('1')), vr('s', 'Real')));
-  const J2 = ex('m', 'Nat', ge(vr('x0', 'Real'), bin('plus', vr('m', 'Nat'), num('1'))));
-  const J3 = gt(vr('x0', 'Real'), vr('s', 'Real'));
   return tableAuditor({
-    [`${stmtKey(S)} ⟹ ${stmtKey(U)}`]: 'holds',                     // 步骤 6 的 CAD 兜底（结构通道若先命中则不经过）
-    [`${stmtKey(m1)} ⟹ ${stmtKey(j1)}`]: 'holds',                   // 步骤 10：m>s-1 ⟹ m+1>s
-    [`${stmtKey(J2)} ∩ ${stmtKey(J1)} ⟹ ${stmtKey(J3)}`]: 'holds',  // 步骤 12：线性传递
+    [`${stmtKey(S)} ⟹ ${stmtKey(U)}`]: 'holds',    // 步骤 6 的 CAD 兜底（结构通道若先命中则不经过）
+    [`${stmtKey(m1)} ⟹ ${stmtKey(j1)}`]: 'holds',  // 步骤 10：m>s-1 ⟹ m+1>s
   });
 }
 
@@ -3340,24 +3336,16 @@ it('走查例 1：用确界原理证明阿基米德性质（账本级全程）',
   run({ kind: 'decl', text: 'lem J1 = (ℕ *m) m+1>s' });
   run({ kind: 'judge', premises: ['M1'], conclusion: 'J1' });
   expect(st.props['J1']!.color).toBe('blue');
-  // 11. J2=(x0≥m+1)：结构（U 全称消去于 m+1）
-  run({ kind: 'decl', text: 'lem J2 = (ℕ *m) x0≥m+1' });
-  run({ kind: 'judge', premises: ['U'], conclusion: 'J2' });
+  // 11. J2=(m+1≤s)：结构（s→p 全称消去于 t:=m+1，守卫消解 m+1∈ℕ）
+  run({ kind: 'decl', text: 'lem J2 = m+1≤s' });
+  run({ kind: 'judge', premises: ['s.p'], conclusion: 'J2' });
   expect(st.props['J2']!.color).toBe('blue');
-  // 12. J3=(x0>s)：CAD（TableAuditor 命中）
-  run({ kind: 'decl', text: 'lem J3 = x0>s' });
-  run({ kind: 'judge', premises: ['J2', 'J1'], conclusion: 'J3' });
-  expect(st.props['J3']!.color).toBe('blue');
-  // 13. J4=(s≤x0)：sup_least（结构）
-  run({ kind: 'decl', text: 'lem J4 = s≤x0' });
-  run({ kind: 'judge', premises: ['s.p', 'U'], conclusion: 'J4' });
-  expect(st.props['J4']!.color).toBe('blue');
-  // 14. 矛盾语句：J3 与 J4 → T 绿，分枝回滚
-  run({ kind: 'contradiction', left: 'J3', right: 'J4', qed: 'T' });
+  // 12. 矛盾语句：J1(m+1>s) 与 J2(m+1≤s)（le 原位翻转互否）→ T 绿，分枝回滚
+  run({ kind: 'contradiction', left: 'J1', right: 'J2', qed: 'T' });
   expect(st.props['T']!.color).toBe('green');
   expect(st.props['S']).toBeUndefined();
-  expect(st.props['J3']).toBeUndefined();
-  // 15. 证毕
+  expect(st.props['J2']).toBeUndefined();
+  // 13. 证毕
   const r = checker.step(st, { kind: 'qed' });
   expect(r.ok).toBe(true);
   expect(r.feedback[0]!.code).toBe('OK_PROVED');
@@ -3367,7 +3355,6 @@ it('走查例 1：用确界原理证明阿基米德性质（账本级全程）',
 **实现前先核对三个结构匹配点（若测试红，先查这三处）**：
 - 步骤 6 `S⟹U`：U 的公式经绑定代入后为 `∀ℕ t, t≤x0`，S 的断言闭包为 `∃x0 ∀ℕ n, x0≥n`——匹配走 matchEstablished 的规则 6（把 S 作为前提事实，其 ∃x0 体对目标不是直接形状）**若不中**，fallback 是 CAD 键——在 TableAuditor 里补一条 `S ⟹ U` 的 holds 键即可，不要为此改匹配器。
 - 步骤 9：`s.r` 断言闭包 `∀ℝ b>0, ∃ℝ t, t∈ℕ ∩ t>s-b`，目标是 `∃m(m>s-1)`——规则 6 于 `b:=1` + 规则 7（∃t 引入，t:=m）应命中；若规则 7 的候选池缺 `m`（目标子项里没有 m——m 是**见证变量**），需把规则 8 的触发前移：facts 里 `∃m(m>s-1)`（M1 自身作为前提）激活 m……此处正确路径是：目标 ∃m 的体 `m>s-1` 与前提 M1 的 ∃ 体一致（α 改名）→ **规则 1 直接命中**（∃t 与 ∃m 改名一致），无需规则 8。核对 matchEstablished 规则 1 对 ∃ 体的改名匹配（matcher 的 alphaStmt 已支持量词改名）。
-- 步骤 13：确认 Task 7 的 judge 里挂了 `supLeastMatch` fallback（`matchEstablished(...) ?? supLeastMatch(target, facts)`）。
 
 - [ ] **Step 2: 运行确认失败**
 
