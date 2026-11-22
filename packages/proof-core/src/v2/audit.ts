@@ -1,0 +1,193 @@
+// 结构一致工具箱（spec §6.0）：§2 六条 + 规则 7/8 + 背景规则 sup_least
+import type { Stmt, Term } from '../types';
+import { alphaEqualSym, alphaTermEqual, substStmt, normalizeStmt } from '../matcher';
+import { vr } from '../statement';
+import type { LedgerState } from './types';
+import type { Sort } from '../types';
+import { assertedForm } from './types';
+
+export interface EstablishedFact { propId: string; owner?: string; stmt: Stmt }
+
+export function establishedFacts(st: LedgerState): EstablishedFact[] {
+  const out: EstablishedFact[] = [];
+  for (const id of st.order) {
+    const p = st.props[id]!;
+    if (p.color !== 'gray') out.push({ propId: id, owner: p.owner, stmt: assertedForm(p) });
+  }
+  return out;
+}
+
+export function termKey(t: Term): string {
+  switch (t.kind) {
+    case 'var': return t.name;
+    case 'num': return t.value;
+    case 'const': return t.name;
+    case 'abs': return `|${termKey(t.inner)}|`;
+    case 'binop': {
+      const sym = { plus: '+', minus: '-', times: '*', div: '/' }[t.op];
+      return `(${termKey(t.left)}${sym}${termKey(t.right)})`;
+    }
+    case 'pow': return `${termKey(t.base)}**${termKey(t.exp)}`;
+    case 'rangeOf': return `rng(${termKey(t.seq)})`;
+    case 'interval': return `${t.clo === 'open' || t.clo === 'leftOpen' ? '(' : '['}${termKey(t.lo)},${termKey(t.hi)}${t.clo === 'open' || t.clo === 'rightOpen' ? ')' : ']'}`;
+    case 'apply': return `${termKey(t.f)}(${termKey(t.arg)})`;
+    case 'setComp': return `{${t.v.name}|…}`;
+  }
+}
+
+function subTermsOf(t: Term, acc: Term[]): void {
+  acc.push(t);
+  switch (t.kind) {
+    case 'abs': subTermsOf(t.inner, acc); break;
+    case 'binop': subTermsOf(t.left, acc); subTermsOf(t.right, acc); break;
+    case 'pow': subTermsOf(t.base, acc); subTermsOf(t.exp, acc); break;
+    case 'rangeOf': subTermsOf(t.seq, acc); break;
+    case 'interval': subTermsOf(t.lo, acc); subTermsOf(t.hi, acc); break;
+    case 'apply': subTermsOf(t.f, acc); subTermsOf(t.arg, acc); break;
+    default: break;
+  }
+}
+
+export function subStmtTerms(s: Stmt): Term[] {
+  const acc: Term[] = [];
+  const walk = (x: Stmt): void => {
+    switch (x.kind) {
+      case 'atom': x.args.forEach((t) => subTermsOf(t, acc)); break;
+      case 'and': case 'or': x.parts.forEach(walk); break;
+      case 'implies': walk(x.antecedent); walk(x.consequent); break;
+      case 'not': walk(x.inner); break;
+      case 'forall': case 'exists': walk(x.body); break;
+    }
+  };
+  walk(s);
+  return acc;
+}
+
+export interface MatchResult { propId: string; via: string }
+
+/**
+ * ℕ 约定归一（spec 2.1 注 2）：ℕ/ℤ 排序的量词与"∈ℕ/∈ℤ 前件蕴含"互为同一命题的两种写法。
+ * 定理模板统一用成员形式（t∈{A}），学生声明常用排序形式（∀ℕ t）——归一到成员形式后可比。
+ */
+export function canonQuant(s: Stmt): Stmt {
+  switch (s.kind) {
+    case 'forall': case 'exists': {
+      if ((s.sort === 'Nat' || s.sort === 'Int') && !(s.body.kind === 'implies' && s.body.antecedent.kind === 'atom' && s.body.antecedent.pred === 'in')) {
+        const setName = s.sort === 'Nat' ? 'ℕ' : 'ℤ';
+        const inner: Stmt = {
+          kind: 'implies',
+          antecedent: { kind: 'atom', pred: 'in', args: [{ kind: 'var', name: s.var, sort: 'Real' }, { kind: 'var', name: setName, sort: 'RSet' }] },
+          consequent: s.body,
+        };
+        return { kind: s.kind, var: s.var, sort: 'Real', body: canonQuant(inner) };
+      }
+      const sort2 = s.sort === 'Nat' || s.sort === 'Int' ? 'Real' : s.sort;
+      return { kind: s.kind, var: s.var, sort: sort2, body: canonQuant(s.body) };
+    }
+    case 'atom': return s;
+    case 'and': case 'or': return { kind: s.kind, parts: s.parts.map(canonQuant) };
+    case 'implies': return { kind: 'implies', antecedent: canonQuant(s.antecedent), consequent: canonQuant(s.consequent) };
+    case 'not': return { kind: 'not', inner: canonQuant(s.inner) };
+  }
+}
+
+export function matchEstablished(target: Stmt, facts: EstablishedFact[], st: LedgerState): MatchResult | null {
+  // 规则 1–3：改名一致 / 关系对称 / 双重否定（alphaEqualSym 内置）
+  for (const f of facts) {
+    if (alphaEqualSym(target, f.stmt)) return { propId: f.propId, via: '一致' };
+  }
+  const cands = subStmtTerms(target);
+  // 规则 6：全称消去
+  for (const f of facts) {
+    if (f.stmt.kind !== 'forall') continue;
+    const v = f.stmt.var;
+    for (const t of cands) {
+      const inst = substStmt(f.stmt.body, { [v]: t });
+      if (alphaEqualSym(target, inst)) return { propId: f.propId, via: `全称消去（${v}:=${termKey(t)}）` };
+    }
+  }
+  // 规则 7：存在引入（target 本身是 ∃，由具体事实充当例子）。
+  // 见证候选取自**事实**的全部子项（简报原稿误用 target 子项）——spec §6.0 规则 7：
+  // "上下文已有具体项 t（现有变量或表达式）使 P(t) 可结构匹配"，例子只能来自上下文事实
+  // （如 ∃t,t∈ℕ 由事实 1∈ℕ 消解，见证 1 不在 target 的子项里）。
+  if (target.kind === 'exists') {
+    const v = target.var;
+    const wits: Term[] = [];
+    for (const f of facts) wits.push(...subStmtTerms(f.stmt));
+    for (const t of wits) {
+      const inst = substStmt(target.body, { [v]: t });
+      for (const f of facts) {
+        if (alphaEqualSym(inst, f.stmt)) return { propId: f.propId, via: `存在引入（${v}:=${termKey(t)}）` };
+      }
+    }
+  }
+  // 规则 8：存在消去（见证变量由该 ∃ 命题激活）
+  for (const f of facts) {
+    if (f.stmt.kind !== 'exists') continue;
+    const w = f.stmt.var;
+    const ve = st.vars[w];
+    if (ve === undefined || ve.activatedBy !== f.propId) continue;
+    const inst = substStmt(f.stmt.body, { [w]: vr(w, ve.sort) });
+    if (alphaEqualSym(target, inst)) return { propId: f.propId, via: `存在消去（见证 ${w}）` };
+  }
+  return null;
+}
+
+/**
+ * 上界命题形状提取：∀t (t∈A ⟶ t≤X) 或 ∀t∈Nat t≤X → { set, X }；非该形状返回 null。
+ * 注：无前件的 ℕ 型分支用哨兵集 `ℕ(${v})` 作集合占位——它不是真实集合项，只用于"两条上界命题
+ * 是否同一集合"的比较：比较双方都来自 boundShape，同为 ℕ 哨兵时串一致即视为同集（简报括注）。
+ */
+function boundShape(s: Stmt): { set: Term; bound: Term } | null {
+  if (s.kind !== 'forall') return null;
+  const v = s.var;
+  const body = s.body;
+  if (body.kind === 'atom' && body.pred === 'le' && body.args.length === 2) {
+    const [l, r] = body.args;
+    if (l!.kind === 'var' && l.name === v) return { set: { kind: 'var', name: `ℕ(${v})`, sort: 'RSet' }, bound: r! };
+    return null;
+  }
+  if (body.kind === 'implies') {
+    const ante = body.antecedent;
+    if (ante.kind === 'atom' && ante.pred === 'in' && ante.args[0]!.kind === 'var' && ante.args[0]!.name === v) {
+      const cons = body.consequent;
+      if (cons.kind === 'atom' && cons.pred === 'le' && cons.args[0]!.kind === 'var' && cons.args[0]!.name === v) {
+        return { set: ante.args[1]!, bound: cons.args[1]! };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * 背景规则 sup_least（spec §6.0，第三轮裁决 #3 确认）：
+ * s 有"A 的上界"性质命题（owner=s）∧ x 有同一 A 的上界性质命题 ⟹ s≤x。
+ * 走结构通道而非 CAD——CAD 判不了 ∀t∈A。
+ */
+export function supLeastMatch(target0: Stmt, facts0: EstablishedFact[]): MatchResult | null {
+  const target = canonQuant(target0);
+  const facts = facts0.map((f) => ({ ...f, stmt: canonQuant(f.stmt) }));
+  if (target.kind !== 'atom' || target.pred !== 'le' || target.args.length !== 2) return null;
+  const [s, x] = target.args;
+  const sShape = facts.find((f) => f.owner !== undefined && termKeyOfVar(f.owner) === termKey(s!) && boundShape(f.stmt) !== null);
+  if (sShape === undefined) return null;
+  const sSet = boundShape(sShape.stmt)!.set;
+  const xFact = facts.find((f) => {
+    if (f === sShape) return false;
+    const sh = boundShape(f.stmt);
+    // set/bound 是 **Term**，用项级 alpha 等价（简报原稿误用 alphaEqualSym——它是 Stmt
+    // 比较器，switch 无 var/num 等项分支，对 Term 恒返回 undefined → 本函数永远 null）
+    return sh !== null && alphaTermEqual(sh.set, sSet) && alphaTermEqual(sh.bound, x!);
+  });
+  if (xFact === undefined) return null;
+  return { propId: sShape.propId, via: 'sup_least（上确界不超过任一同集上界）' };
+}
+
+function termKeyOfVar(name: string): string { return name; }
+
+/** 经典否定互斥（spec §10 机械否定后比对，双向对称） */
+export function negationPair(a: Stmt, b: Stmt): boolean {
+  const na = normalizeStmt({ kind: 'not', inner: a });
+  const nb = normalizeStmt({ kind: 'not', inner: b });
+  return alphaEqualSym(na, normalizeStmt(b)) || alphaEqualSym(normalizeStmt(a), nb);
+}
