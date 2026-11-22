@@ -22,6 +22,8 @@ export const V2_TEMPLATES: Record<string, string> = {
   E6_CONTRA_NOT_NEGATION: '「{left}」与「{right}」不互为经典否定。',
   E6_NO_BRANCH: '当前没有进行中的反证分支。',
   W_ALREADY_GREEN: '{reason}',
+  W_NOTICE_YELLOW: '「{id}」保持黄色（未验证；CAD 无法判定）。',
+  W_NOTICE_FALSE: '注意：该命题疑似不成立（反例：{cex}），已保持黄色——请检查后再使用。',
 };
 export function v2Msg(code: string, vars: Record<string, string>): string {
   const tpl = V2_TEMPLATES[code];

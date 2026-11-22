@@ -1,0 +1,138 @@
+// 定理函数注册表（spec §3.5/§3.6，笔误修正版）。公式用规范文本模板 + 名词替换构建。
+import type { Sort, Stmt } from '../types';
+import { parseFormula } from './parse';
+
+export type Subs = Record<string, { text: string; sort: Sort }>;
+
+export interface OutputProp { key: string; formula: Stmt }
+export interface BuiltOutputs { varSort: Sort; props: OutputProp[] }
+
+export interface TheoremFnDef {
+  id: string;
+  zhName: string;
+  argSpecs: { label: string; sorts: Sort[] }[];
+  outSort: Sort | null;               // null = 判定型
+  conditions?: (subs: Subs) => Stmt[];
+  outputs?: (subs: Subs) => BuiltOutputs;
+  judged?: {
+    conclusion: (subs: Subs) => Stmt;   // 结论侧模板（⟸ 的左侧 / ⟺ 双向之一）
+    premise: (subs: Subs) => Stmt;      // 前提侧模板
+    bidirectional?: boolean;
+  };
+}
+
+/** 模板替换：把 {名} 直接文本替换为 arg 的 termKey 文本后解析 */
+export function tpl(text: string, subs: Subs): Stmt {
+  let s = text;
+  const env: Record<string, Sort> = {};
+  for (const [k, v] of Object.entries(subs)) {
+    s = s.split(`{${k}}`).join(v.text);
+    env[v.text] = v.sort;           // 替换后的名可解析
+    env[k] = v.sort;                // 模板残留名兜底可解析
+  }
+  const r = parseFormula(s, env);
+  if (!r.ok) throw new Error(`定理命题模板解析失败：${s}：${r.reason}`);
+  return r.value.formula;
+}
+
+export function buildConditions(def: TheoremFnDef, subs: Subs): Stmt[] {
+  return def.conditions === undefined ? [] : def.conditions(subs);
+}
+export function buildOutputs(def: TheoremFnDef, subs: Subs, outName: string): BuiltOutputs {
+  if (def.outputs === undefined) throw new Error(`${def.id} 不是函数型定理`);
+  // 输出变量在模板里统一写 {out}
+  return def.outputs({ ...subs, out: { text: outName, sort: def.outSort ?? 'Real' } });
+}
+
+const SET_SORTS: Sort[] = ['RSet', 'Seq', 'IntSeq', 'IntvSeq', 'IntvSeqOpen', 'IntvSeqClosed'];
+
+export const THEOREM_FNS: Record<string, TheoremFnDef> = {
+  sup: {
+    id: 'sup', zhName: '确界原理（上）', outSort: 'Real',
+    argSpecs: [{ label: 'A', sorts: SET_SORTS }],
+    conditions: (s) => [
+      tpl('∃ℝ M, ∀ℝ t, t∈{A} ⟶ t≤M', s),        // 有上界（5.1.1）
+      tpl('∃ℝ t, t∈{A}', s),                     // 非空（第三轮裁决 #4）
+    ],
+    outputs: (s) => ({
+      varSort: 'Real',
+      props: [
+        { key: 'p', formula: tpl('∀ℝ t, t∈{A} ⟶ t≤{out}', s) },
+        { key: 'r', formula: tpl('∀ℝ b>0, ∃ℝ t, t∈{A} ∩ t>{out}-b', s) },
+      ],
+    }),
+  },
+  inf: {
+    id: 'inf', zhName: '确界原理（下）', outSort: 'Real',
+    argSpecs: [{ label: 'A', sorts: SET_SORTS }],
+    conditions: (s) => [
+      tpl('∃ℝ M, ∀ℝ t, t∈{A} ⟶ t≥M', s),
+      tpl('∃ℝ t, t∈{A}', s),
+    ],
+    outputs: (s) => ({
+      varSort: 'Real',
+      props: [
+        { key: 'p', formula: tpl('∀ℝ t, t∈{A} ⟶ t≥{out}', s) },
+        { key: 'r', formula: tpl('∀ℝ b>0, ∃ℝ t, t∈{A} ∩ t<{out}+b', s) },
+      ],
+    }),
+  },
+  fmin: {
+    id: 'fmin', zhName: '最小元定理', outSort: 'Nat',
+    argSpecs: [{ label: 'A', sorts: ['RSet'] }],
+    conditions: (s) => [tpl('{A}⊂ℕ', s), tpl('∃ℝ t, t∈{A}', s)],
+    outputs: (s) => ({
+      varSort: 'Nat',
+      props: [
+        { key: 'in', formula: tpl('{out}∈{A}', s) },
+        { key: 'least', formula: tpl('∀ℝ x, x∈{A} ⟶ {out}≤x', s) },
+      ],
+    }),
+  },
+  arc: {
+    id: 'arc', zhName: 'Archimedes性质', outSort: 'Nat',
+    argSpecs: [{ label: 'a', sorts: ['RealPos', 'Real'] }, { label: 'M', sorts: ['RealPos', 'Real'] }],
+    outputs: (s) => ({
+      varSort: 'Nat',
+      props: [{ key: 'r', formula: tpl('{a}*{out}>{M}', s) }],
+    }),
+  },
+  mono_bounded: {
+    id: 'mono_bounded', zhName: '单调有界定理', outSort: 'Real',
+    argSpecs: [{ label: 'aₙ', sorts: ['Seq'] }],
+    // 简报笔误订正：后继名 aₙ₊₁ 写纯文本（原 {aₙ₊₁} 无对应 argSpec，tpl 残留 `{aₙ₊₁}` 字面量必解析失败）；
+    // parse.ts 后继下标约定按基名 aₙ 取排序放行（Task 3 注释明确「Task 11 模板在用」）
+    conditions: (s) => [
+      tpl('∃ℝ M, ∀ℕ n, {aₙ}≤M', s),
+      tpl('∀ℕ n, {aₙ}≤aₙ₊₁', s),
+    ],
+    outputs: (s) => ({
+      varSort: 'Real',
+      props: [{ key: 'r', formula: tpl('lim({aₙ})={out}', s) }],
+    }),
+  },
+  nested_limit: {
+    id: 'nested_limit', zhName: '闭区间套定理', outSort: 'Real',
+    argSpecs: [{ label: 'Iₙ', sorts: ['IntvSeq', 'IntvSeqOpen', 'IntvSeqClosed'] }],
+    // 简报笔误订正：同 mono_bounded，后继名 Iₙ₊₁ 写纯文本（原 {Iₙ₊₁} 无对应 argSpec）
+    conditions: (s) => [tpl('∀ℕ n, Iₙ₊₁⊂{Iₙ}', s)],
+    outputs: (s) => ({
+      varSort: 'Real',
+      props: [{ key: 'r', formula: tpl('∀ℕ n, {out}∈{Iₙ}', s) }],
+    }),
+  },
+  conv_bounded: {
+    id: 'conv_bounded', zhName: '收敛数列有界', outSort: null,
+    argSpecs: [{ label: 'aₙ', sorts: ['Seq'] }],
+    judged: {
+      conclusion: (s) => tpl('∃ℝ M, ∃ℝ m, ∀ℕ n, m≤{aₙ} ∩ {aₙ}≤M', s),
+      // 简报笔误订正：a 是本模板 ∃ℝ a 自绑定的量词变量，写纯文本（原 {a} 无对应 argSpec，
+      // 且若传入 'a' 参数会与量词重名检查冲突；同模板 conclusion 的 M/m 均为纯文本，可互证）
+      premise: (s) => tpl('∃ℝ a, lim({aₙ})=a', s),
+    },
+  },
+};
+
+export const THEOREM_ZH: Record<string, string> = Object.fromEntries(
+  Object.values(THEOREM_FNS).map((d) => [d.zhName, d.id]),
+);
