@@ -1,0 +1,307 @@
+// v2 规范文本解析器（spec §3.1–§3.3）。输出复用 v1 的 Term/Stmt AST。
+import type { Sort, Stmt, Term } from '../types';
+import { substStmt } from '../matcher';
+import type { ParamDecl } from './types';
+
+export type Parsed<T> = { ok: true; value: T } | { ok: false; reason: string };
+const ok = <T>(value: T): Parsed<T> => ({ ok: true, value });
+const bad = (reason: string): Parsed<never> => ({ ok: false, reason });
+
+export const SORT_WORDS: Record<string, Sort> = {
+  'ℝ': 'Real', 'ℝ⁺': 'RealPos', 'ℝ+': 'RealPos', 'ℚ': 'Rat', 'ℚ⁺': 'RatPos',
+  'ℕ': 'Nat', 'ℕ*': 'NatPos', 'ℤ': 'Int', 'set': 'RSet', 'seq': 'Seq',
+  'int': 'Intv', 'oint': 'IntvOpen', 'cint': 'IntvClosed',
+  'ints': 'IntvSeq', 'oints': 'IntvSeqOpen', 'cints': 'IntvSeqClosed',
+};
+
+/** 集合/序列变量的元素排序（`∀t∈ℕ`、`t∈A` 定型用） */
+export const SET_ELEM_SORT: Partial<Record<Sort, Sort>> = {
+  RSet: 'Real', Seq: 'Real', IntSeq: 'Real', IntvSeq: 'Intv', IntvSeqOpen: 'Intv', IntvSeqClosed: 'Intv',
+};
+
+// ₊（U+208A）并入：后继下标 aₙ₊₁/Iₙ₊₁ 需要它，否则简报的 successor 分支够不着（Task 11 模板在用）
+const NAME_CHARS = /[A-Za-zΑ-Ωα-ω0-9_₀-₉₊ₐ-ₜᵢ]/;
+
+class Lexer {
+  pos = 0;
+  constructor(public src: string) {}
+  ws(): void { while (this.pos < this.src.length && /\s/.test(this.src[this.pos]!)) this.pos++; }
+  peek(): string { this.ws(); return this.src[this.pos] ?? ''; }
+  /** 先试双字符号（**、ℝ⁺ 等），再单字 */
+  take(...syms: string[]): string | null {
+    this.ws();
+    for (const s of syms) {
+      if (this.src.startsWith(s, this.pos)) { this.pos += s.length; return s; }
+    }
+    return null;
+  }
+  name(): string | null {
+    this.ws();
+    let out = '';
+    while (this.pos < this.src.length && NAME_CHARS.test(this.src[this.pos]!)) {
+      out += this.src[this.pos]!; this.pos++;
+    }
+    return out === '' ? null : out;
+  }
+  number(): string | null {
+    this.ws();
+    const m = /^\d+(\.\d+)?/.exec(this.src.slice(this.pos));
+    if (m === null) return null;
+    this.pos += m[0].length;
+    return m[0];
+  }
+}
+
+const SORT_KEYS = Object.keys(SORT_WORDS).sort((a, b) => b.length - a.length);
+const RELS: Record<string, string> = { '<': 'lt', '≤': 'le', '>': 'gt', '≥': 'ge', '=': 'eq', '≠': 'ne', '∈': 'in', '⊂': 'subset' };
+
+class Parser {
+  lx: Lexer;
+  local: Record<string, Sort> = {};
+  params: ParamDecl[] = [];
+  constructor(src: string, public env: Record<string, Sort>) { this.lx = new Lexer(src); }
+
+  sortWord(): Sort | null {
+    const w = this.lx.take(...SORT_KEYS);
+    return w === null ? null : SORT_WORDS[w]!;
+  }
+  sortOfName(n: string): Sort | null { return this.local[n] ?? this.env[n] ?? null; }
+
+  /** typedDecl：sortWord '*'? name ('=' term)?——绑定参数当场代入由调用方处理 */
+  typedDecl(): { decl: ParamDecl; init?: Term } | null {
+    const save = this.lx.pos;
+    const sort = this.sortWord();
+    if (sort === null) { this.lx.pos = save; return null; }
+    const starred = this.lx.take('*') !== null;
+    const name = this.lx.name();
+    if (name === null) { this.lx.pos = save; return null; }
+    if (!starred && (this.local[name] !== undefined || this.env[name] !== undefined)) {
+      throw new Error(`形参「${name}」与已有变量重名，如指现有变量请加 *`);
+    }
+    let kind: ParamDecl['kind'] = starred ? (sort === this.env[name] ? 'ref' : 'new') : 'formal';
+    if (starred && this.env[name] !== undefined && sort === this.env[name]) kind = 'ref';
+    const decl: ParamDecl = { name, sort, kind };
+    let init: Term | undefined;
+    if (this.lx.take('=') !== null) {
+      init = this.sum();   // 简报笔误订正：简报写 this.term()（Parser 无此方法），项级入口为 sum
+      if (kind !== 'ref') kind = 'bound';   // 非引用带 = 为绑定
+      decl.kind = kind;
+      decl.initTerm = init;
+    } else if (kind === 'formal' && this.env[name] !== undefined) {
+      throw new Error(`形参「${name}」与已有变量重名，如指现有变量请加 *`);
+    }
+    this.local[name] = sort;
+    this.params.push(decl);
+    return { decl, init };
+  }
+
+  declGroup(): boolean {
+    const save = this.lx.pos;
+    if (this.lx.take('(') === null) return false;
+    try {
+      do {
+        const d = this.typedDecl();
+        if (d === null) throw new Error('声明组里的类型声明无法解析');
+      } while (this.lx.take(',') !== null);
+      if (this.lx.take(')') === null) throw new Error('声明组缺右括号');
+      return true;
+    } catch (e) {
+      this.lx.pos = save; this.params = [];
+      void e; return false;
+    }
+  }
+
+  expr(): Stmt {
+    const q = this.lx.peek();
+    if (q === '∀' || q === '∃') return this.quantified(q === '∀' ? 'forall' : 'exists');
+    const left = this.cmp();
+    // 控制器裁决 Q4：∧/∨ 与 ∩/∪ 同级同义——spec 符号表（L84）两者并列，§3.6/§6 公式文本用 ∧（L323 还用 ∨）
+    const op = this.lx.take('⟶', '∩', '∪', '∧', '∨');
+    if (op === null) return left;
+    const right = this.expr();
+    if (op === '⟶') return { kind: 'implies', antecedent: left, consequent: right };
+    return { kind: op === '∩' || op === '∧' ? 'and' : 'or', parts: [left, right] };
+  }
+
+  cmp(): Stmt {
+    const left = this.sum();
+    const rel = this.lx.take(...Object.keys(RELS).sort((a, b) => b.length - a.length));
+    if (rel === null) {
+      // 简报笔误订正（类型层）：无关系时仅谓词调用原子是合法语句（Task 12 模板 `covered({I},{Iₙ})`），
+      // 其余裸项不成语句（spec 公式均有关系/量词/连接词）
+      const maybe = left as unknown as { pred?: unknown; args?: unknown };
+      if (typeof maybe.pred === 'string' && Array.isArray(maybe.args)) return left as unknown as Stmt;
+      throw new Error('公式须为关系原子、谓词原子、量词或逻辑连接式');
+    }
+    const right = this.relRhs();
+    return { kind: 'atom', pred: RELS[rel]!, args: [left, right] };
+  }
+
+  /** ∈/⊂ 右侧允许区间与集合名；`(a,b)` 在此按开区间解析 */
+  relRhs(): Term {
+    this.lx.ws();
+    const c = this.lx.peek();
+    if (c === '[' || c === '(') {
+      const save = this.lx.pos;
+      const itv = this.tryInterval();
+      if (itv !== null) return itv;
+      this.lx.pos = save;
+    }
+    return this.sum();
+  }
+
+  tryInterval(): Term | null {
+    const save = this.lx.pos;
+    const open = this.lx.take('[', '(');
+    if (open === null) return null;
+    let lo: Term;
+    try { lo = this.sum(); } catch { this.lx.pos = save; return null; }
+    if (this.lx.take(',') === null) { this.lx.pos = save; return null; }
+    const hi = this.sum();
+    const close = this.lx.take(']', ')');
+    if (close === null) { this.lx.pos = save; return null; }
+    const kind: 'closed' | 'open' | 'leftOpen' | 'rightOpen' =
+      open === '[' && close === ']' ? 'closed' : open === '(' && close === ')' ? 'open' : open === '(' ? 'leftOpen' : 'rightOpen';
+    return { kind: 'interval', lo, hi, clo: kind };
+  }
+
+  sum(): Term {
+    let left = this.prod();
+    for (;;) {
+      const op = this.lx.take('+', '-', '−');
+      if (op === null) return left;
+      const right = this.prod();
+      left = { kind: 'binop', op: op === '+' ? 'plus' : 'minus', left, right: right };
+    }
+  }
+
+  prod(): Term {
+    let left = this.unary();
+    for (;;) {
+      if (this.lx.take('**') !== null) { left = { kind: 'pow', base: left, exp: this.unary() }; continue; }
+      const op = this.lx.take('*', '/', '×', '÷');
+      if (op === null) return left;
+      const right = this.unary();
+      left = { kind: 'binop', op: op === '*' || op === '×' ? 'times' : 'div', left, right };
+    }
+  }
+
+  unary(): Term {
+    if (this.lx.take('-', '−') !== null) {
+      const inner = this.unary();
+      return inner.kind === 'num' ? { kind: 'num', value: '-' + inner.value } : { kind: 'binop', op: 'minus', left: { kind: 'num', value: '0' }, right: inner };
+    }
+    return this.primary();
+  }
+
+  quantified(quant: 'forall' | 'exists'): Stmt {
+    // 简报笔误订正：expr() 只 peek 未消费量词符号，这里必须吃掉 ∀/∃，否则 binder 永远无法解析
+    if (this.lx.take(quant === 'forall' ? '∀' : '∃') === null) throw new Error('量词符号缺失');
+    const save = this.lx.pos;
+    // binder 三形：sortWord+name+cond? | name∈term
+    const sort = this.sortWord();
+    if (sort !== null) {
+      const name = this.lx.name();
+      if (name === null) throw new Error('量词后缺变量名');
+      if (this.local[name] !== undefined || this.env[name] !== undefined) throw new Error(`量词变量「${name}」与已有变量重名`);
+      this.local[name] = sort;
+      let cond: Stmt | null = null;
+      const rel = this.lx.take(...Object.keys(RELS).filter((k) => k !== '∈' && k !== '⊂').sort((a, b) => b.length - a.length));
+      if (rel !== null) cond = { kind: 'atom', pred: RELS[rel]!, args: [this.localVar(name), this.sum()] };
+      if (this.lx.take(',') === null) throw new Error('量词后缺逗号');
+      const body = this.expr();
+      const wrapped: Stmt = cond === null ? body : { kind: 'implies', antecedent: cond, consequent: body };   // 简报笔误订正：补 : Stmt 防字面量拓宽
+      return { kind: quant, var: name, sort, body: wrapped };
+    }
+    this.lx.pos = save;
+    const name = this.lx.name();
+    if (name !== null && this.lx.take('∈') !== null) {
+      const setTerm = this.sum();
+      const elemSort = setTerm.kind === 'var' ? SET_ELEM_SORT[this.sortOfName(setTerm.name) ?? 'Real'] ?? 'Real' : 'Real';
+      if (this.local[name] !== undefined || this.env[name] !== undefined) throw new Error(`量词变量「${name}」与已有变量重名`);
+      this.local[name] = elemSort;
+      if (this.lx.take(',') === null) throw new Error('量词后缺逗号');
+      const body = this.expr();
+      return { kind: quant, var: name, sort: elemSort, body: { kind: 'implies', antecedent: { kind: 'atom', pred: 'in', args: [this.localVar(name), setTerm] }, consequent: body } };
+    }
+    throw new Error('量词 binder 无法解析');
+  }
+
+  localVar(name: string): Term { return { kind: 'var', name, sort: this.local[name] ?? this.env[name] ?? 'Real' }; }
+
+  primary(): Term {
+    const c = this.lx.peek();
+    if (c === '∀' || c === '∃') throw new Error('量词只能出现在公式层级');
+    if (this.lx.take('abs') !== null && this.lx.take('(') !== null) {
+      const inner = this.sum();
+      if (this.lx.take(')') === null) throw new Error('abs 缺右括号');
+      return { kind: 'abs', inner };
+    }
+    const num = this.lx.number();
+    if (num !== null) return { kind: 'num', value: num };
+    // 内建数集常量：ℕ/ℚ/ℤ/ℝ 成集合项（`{A}⊂ℕ` 等模板需要；name() 不含这些符号，须在此单独消费——
+    // 简报原分支写在 name!==null 内故不可达，此处按同款行为落地）
+    const setConst = this.lx.take('ℕ', 'ℚ', 'ℤ', 'ℝ');
+    if (setConst !== null) return { kind: 'var', name: setConst, sort: 'RSet' };
+    const name = this.lx.name();
+    if (name !== null) {
+      // 函数名：lim/limsup/liminf/card/subseq 解析为 apply（f 用 const 名占位，排序推断给 Real）
+      if (['lim', 'limsup', 'liminf', 'card', 'subseq'].includes(name) && this.lx.take('(') !== null) {
+        const inner = this.sum();
+        if (this.lx.take(')') === null) throw new Error(`${name} 缺右括号`);
+        return { kind: 'apply', f: { kind: 'const', name, sort: 'RSet' }, arg: inner };
+      }
+      // 谓词调用：未知名 + '(' → v2 谓词原子（如 covered(I, Iₙ)），参数逐项解析
+      if (this.sortOfName(name) === null && this.lx.take('(') !== null) {
+        const args: Term[] = [this.sum()];
+        while (this.lx.take(',') !== null) args.push(this.sum());
+        if (this.lx.take(')') === null) throw new Error(`${name} 缺右括号`);
+        return { kind: 'atom', pred: name, args } as unknown as Term; // 谓词原子只在 cmp/∈ 位置之外成项——由调用方保证
+      }
+      if (this.sortOfName(name) === null) {
+        // 后继下标约定：Baseₙ₊₁ 按 Baseₙ 的排序放行（名字保持原文；区间列条件需要）
+        const base = name.replace(/ₙ₊₁$/, 'ₙ');
+        if (base !== name && this.sortOfName(base) !== null) return { kind: 'var', name, sort: this.sortOfName(base)! };
+        throw new Error(`未知变量「${name}」`);
+      }
+      return this.localVar(name);
+    }
+    if (c === '(') {
+      this.lx.pos++;
+      const inner = this.sum();
+      if (this.lx.take(')') === null) throw new Error('缺右括号');
+      return inner;
+    }
+    throw new Error(`无法解析的位置：${this.lx.src.slice(this.lx.pos, this.lx.pos + 8) || '末尾'}`);
+  }
+
+  formula(): { params: ParamDecl[]; formula: Stmt } {
+    this.declGroup();
+    let result = this.expr();   // 简报笔误订正：const → let（bound 参数代入会重赋值）
+    if (this.lx.peek() !== '') throw new Error(`公式尾部有多余内容：${this.lx.src.slice(this.lx.pos)}`);
+    const bound = this.params.filter((p) => p.kind === 'bound' && p.initTerm !== undefined);
+    if (bound.length > 0) {
+      const m: Record<string, Term> = {};
+      for (const b of bound) m[b.name] = b.initTerm!;
+      result = substStmt(result, m);
+    }
+    return { params: this.params, formula: result };
+  }
+}
+
+// 控制器裁决 Q1：parseTerm 顶层允许裸区间（构造语句 `ints I_n=[0,1/n]` 经 Task 4 走这里）——
+// 先试区间，失败原位回退普通项；`(a+b)*2` 这类整段试区间失败后回退，行为与原 sum() 一致。
+export function parseTerm(text: string, env: Record<string, Sort>): Parsed<Term> {
+  try {
+    const p = new Parser(text, env);
+    const save = p.lx.pos;
+    const t = p.tryInterval() ?? (p.lx.pos = save, p.sum());
+    if (p.lx.peek() !== '') return bad(`尾部多余内容：${text.slice(p.lx.pos)}`);
+    return ok(t);
+  } catch (e) { return bad(e instanceof Error ? e.message : String(e)); }
+}
+
+export function parseFormula(text: string, env: Record<string, Sort>): Parsed<{ params: ParamDecl[]; formula: Stmt }> {
+  try { return ok(new Parser(text, env).formula()); }
+  catch (e) { return bad(e instanceof Error ? e.message : String(e)); }
+}
