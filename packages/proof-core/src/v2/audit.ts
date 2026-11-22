@@ -72,13 +72,12 @@ export interface MatchResult { propId: string; via: string }
 export function canonQuant(s: Stmt): Stmt {
   switch (s.kind) {
     case 'forall': case 'exists': {
-      if ((s.sort === 'Nat' || s.sort === 'Int') && !(s.body.kind === 'implies' && s.body.antecedent.kind === 'atom' && s.body.antecedent.pred === 'in')) {
+      if (s.sort === 'Nat' || s.sort === 'Int') {
         const setName = s.sort === 'Nat' ? 'ℕ' : 'ℤ';
-        const inner: Stmt = {
-          kind: 'implies',
-          antecedent: { kind: 'atom', pred: 'in', args: [{ kind: 'var', name: s.var, sort: 'Real' }, { kind: 'var', name: setName, sort: 'RSet' }] },
-          consequent: s.body,
-        };
+        const guard: Stmt = { kind: 'atom', pred: 'in', args: [{ kind: 'var', name: s.var, sort: 'Real' }, { kind: 'var', name: setName, sort: 'RSet' }] };
+        const inner: Stmt = s.kind === 'forall'
+          ? { kind: 'implies', antecedent: guard, consequent: s.body }   // 限制作前件（全称弱化，保持健全）
+          : { kind: 'and', parts: [guard, s.body] };                     // 限制作合取（存在强化，防空洞真）
         return { kind: s.kind, var: s.var, sort: 'Real', body: canonQuant(inner) };
       }
       const sort2 = s.sort === 'Nat' || s.sort === 'Int' ? 'Real' : s.sort;
@@ -97,12 +96,29 @@ export function matchEstablished(target: Stmt, facts: EstablishedFact[], st: Led
     if (alphaEqualSym(target, f.stmt)) return { propId: f.propId, via: '一致' };
   }
   const cands = subStmtTerms(target);
-  // 规则 6：全称消去
+  // 规则 6：全称消去（守卫消解——in 型内建数集后卫按类型约定恒真，num-num 数值后卫数值判定，
+  // 其余后卫递归归约；不适用则回退整条比较）
+  const isBuiltinSet = (x: Term): boolean => x.kind === 'var' && ['ℕ', 'ℚ', 'ℤ', 'ℝ'].includes(x.name);
+  const numVal = (x: Term): number | null => x.kind === 'num' ? Number(x.value) : null;
+  const trivialGuard = (g: Stmt): boolean => {
+    if (g.kind === 'atom' && g.pred === 'in' && isBuiltinSet(g.args[1]!)) return true;
+    if (g.kind === 'atom' && ['lt', 'le', 'gt', 'ge', 'eq', 'ne'].includes(g.pred) && g.args.length === 2) {
+      const a = numVal(g.args[0]!); const b = numVal(g.args[1]!);
+      if (a !== null && b !== null) {
+        switch (g.pred) { case 'lt': return a < b; case 'le': return a <= b; case 'gt': return a > b; case 'ge': return a >= b; case 'eq': return a === b; case 'ne': return a !== b; }
+      }
+    }
+    return false;
+  };
   for (const f of facts) {
     if (f.stmt.kind !== 'forall') continue;
     const v = f.stmt.var;
     for (const t of cands) {
-      const inst = substStmt(f.stmt.body, { [v]: t });
+      let inst = substStmt(f.stmt.body, { [v]: t });
+      if (inst.kind === 'implies') {
+        const g = inst.antecedent;
+        if (trivialGuard(g) || matchEstablished(g, facts, st) !== null) inst = inst.consequent;
+      }
       if (alphaEqualSym(target, inst)) return { propId: f.propId, via: `全称消去（${v}:=${termKey(t)}）` };
     }
   }
