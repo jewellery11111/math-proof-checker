@@ -26,6 +26,10 @@ export const V2_TEMPLATES: Record<string, string> = {
   W_ALREADY_GREEN: '{reason}',
   W_NOTICE_YELLOW: '「{id}」保持黄色（未验证；CAD 无法判定）。',
   W_NOTICE_FALSE: '注意：该命题疑似不成立（反例：{cex}），已保持黄色——请检查后再使用。',
+  // Task 13：证毕条件关/结论关与证明完成
+  E7_QED_CONDITION_MISSING: '尚不能证毕：第 {group} 组题目条件还没有被「依题意」确立为绿。',
+  E7_QED_CONCLUSION_MISSING: '尚不能证毕：还没有任何与题目结论等价的命题被证明为绿。',
+  OK_PROVED: '证明完成！题目条件与结论均已确立。',
 };
 export function v2Msg(code: string, vars: Record<string, string>): string {
   const tpl = V2_TEMPLATES[code];
