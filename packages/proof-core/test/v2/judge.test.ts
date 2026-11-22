@@ -96,4 +96,10 @@ describe('判断语句审计（第三轮裁决 #2）', () => {
     expect(r.ok).toBe(true);
     expect(r.state!.props['Q']!.color).toBe('green');
   });
+  it('12. 单前提自身 UNSAT → E5_PREMISE_CONTRADICTION（空真防护无条件，fix round 1）', () => {
+    const st = mk({ W: { text: 'x>5 ∩ x<1', color: 'green' }, Y: { text: 'y>0', color: 'gray' } });
+    const au = tableAuditor({}, { [`${stmtKey(P('x>5 ∩ x<1'))}`]: 'unsat' });
+    const r = judge(st, au, ['W'], 'Y');
+    expect(r.feedback[0]!.code).toBe('E5_PREMISE_CONTRADICTION');
+  });
 });

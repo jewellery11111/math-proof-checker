@@ -35,11 +35,10 @@ export function judge(
       }
     }
   }
-  // 3. 前提 SAT 检测（求解器域内 UNSAT 视为矛盾——空真防护）
-  if (premises.length > 1) {
-    if (auditor.satisfiable(pForms) === 'unsat') {
-      return err('E5_PREMISE_CONTRADICTION', { reason: '前提联合不可满足（求解器判定 UNSAT）。' });
-    }
+  // 3. 前提 SAT 检测（求解器域内 UNSAT 视为矛盾——空真防护；无条件执行：
+  //    单前提自相矛盾合取式（如 (x>5 ∩ x<1)）同样会经 implies 空真成立任意结论，fix round 1）
+  if (auditor.satisfiable(pForms) === 'unsat') {
+    return err('E5_PREMISE_CONTRADICTION', { reason: '前提联合不可满足（求解器判定 UNSAT）。' });
   }
   // 4. 三层路由
   // 结构通道在 ℕ 约定归一后比对；CAD 通道仍收原始断言闭包（键稳定）
