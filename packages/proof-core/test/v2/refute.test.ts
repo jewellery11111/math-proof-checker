@@ -3,6 +3,7 @@ import { gt, vr, num, fa, ex, le, andS } from '../../src/statement';
 import { mkLedger, noAuditor } from './helpers';
 import { tableAuditor } from '../../src/v2/auditor';
 import { applyDecl } from '../../src/v2/decl';
+import { abortBranch, closeBranchWith } from '../../src/v2/ledger';
 import { applyTranslate, applyRefute } from '../../src/v2/refute';
 
 const cfg = {
@@ -71,5 +72,32 @@ describe('applyRefute 反证', () => {
     let st = withT();
     const r = applyRefute(st, noAuditor, 'T', 'S', 'lem S = (ℝ x) x≤0');
     expect(r.ok).toBe(true);
+  });
+  // 移枝覆盖（Review Fix round 1）：反设与 *x0 都在开枝前声明，若 refute.ts 不把它们
+  // 补登进 branch.propIds/newVars，回滚将删不掉「反设命题与新变量」——以下两条实证该失效模式
+  it('放弃反证：abortBranch 删除反设命题与新变量，目标保持原色', () => {
+    let st = withT();
+    st = applyDecl(st, 'T2', [], fa('x', 'Real', ex('n', 'Nat', gt(vr('x', 'Real'), vr('n', 'Nat'))))).state ?? st;
+    st = applyDecl(st, 'S2', [{ name: 'x0', sort: 'Real', kind: 'new' }], fa('n', 'Nat', le(vr('x0', 'Real'), vr('n', 'Nat')))).state ?? st;
+    const before = st.props['T2']!.color;
+    st = applyRefute(st, noAuditor, 'T2', 'S2').state ?? st;
+    const back = abortBranch(st);
+    expect(back.branch).toBeNull();
+    expect(back.props['S2']).toBeUndefined();
+    expect(back.vars['x0']).toBeUndefined();
+    expect(back.props['T2']).toBeDefined();
+    expect(back.props['T2']!.color).toBe(before);
+  });
+  it('矛盾收尾：closeBranchWith 回滚反设命题与新变量，目标置绿', () => {
+    let st = withT();
+    st = applyDecl(st, 'T2', [], fa('x', 'Real', ex('n', 'Nat', gt(vr('x', 'Real'), vr('n', 'Nat'))))).state ?? st;
+    st = applyDecl(st, 'S2', [{ name: 'x0', sort: 'Real', kind: 'new' }], fa('n', 'Nat', le(vr('x0', 'Real'), vr('n', 'Nat')))).state ?? st;
+    st = applyRefute(st, noAuditor, 'T2', 'S2').state ?? st;
+    const closed = closeBranchWith(st);
+    expect(closed.branch).toBeNull();
+    expect(closed.props['S2']).toBeUndefined();
+    expect(closed.vars['x0']).toBeUndefined();
+    expect(closed.props['T2']).toBeDefined();
+    expect(closed.props['T2']!.color).toBe('green');
   });
 });
