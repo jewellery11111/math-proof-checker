@@ -84,7 +84,9 @@ class Parser {
     let init: Term | undefined;
     if (this.lx.take('=') !== null) {
       init = this.sum();   // 简报笔误订正：简报写 this.term()（Parser 无此方法），项级入口为 sum
-      if (kind !== 'ref') kind = 'bound';   // 非引用带 = 为绑定
+      // 控制器裁决：带 =init 恒为具体变量绑定（spec 2.2 注2：*name=expr 的 ref 也须当场代入，
+      // 否则 ref 带等号时变量静默不代入、自由残留于公式）
+      kind = 'bound';
       decl.kind = kind;
       decl.initTerm = init;
     } else if (kind === 'formal' && this.env[name] !== undefined) {

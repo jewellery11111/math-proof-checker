@@ -50,4 +50,16 @@ describe('parseFormula', () => {
     const r = parseFormula('(ℝ s) s>0', env);   // s 已在 env
     expect(r.ok).toBe(false);
   });
+  it('*ref 带 =init 恒为 bound 并当场代入（控制器裁决：spec 2.2 注2）', () => {
+    const r = parseFormula('(ℝ *s=0) s>0', { s: 'Real' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.params[0]!.kind).toBe('bound');
+    // s 已代入为 0：公式为 0>0，不再含自由 s
+    expect(JSON.stringify(r.value.formula)).not.toContain('"name":"s"');
+    expect(r.value.formula.kind).toBe('atom');
+    const args = (r.value.formula as { args: { kind: string; value?: string }[] }).args;
+    expect(args[0]!.kind).toBe('num');
+    expect(args[1]!.value).toBe('0');
+  });
 });
