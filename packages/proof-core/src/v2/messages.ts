@@ -16,6 +16,11 @@ export const V2_TEMPLATES: Record<string, string> = {
   E6_COND_NOT_RECAP: '「依题意」不通过：{reason}',
   E6_BRANCH_EXISTS: '{reason}',
   E6_REFUTE_NOT_NEGATION: '「{negate}」不是「{target}」的经典否定。{hint}',
+  E6_CONTRA_NOT_USED: '{reason}',
+  E6_CONTRA_TARGET_MISMATCH: '矛盾语句的「故」必须是反证目标「{expected}」，而不是「{given}」。',
+  E6_CONTRA_GRAY: '「{gray}」仍是灰色（未确立），不能参与矛盾收尾。',
+  E6_CONTRA_NOT_NEGATION: '「{left}」与「{right}」不互为经典否定。',
+  E6_NO_BRANCH: '当前没有进行中的反证分支。',
   W_ALREADY_GREEN: '{reason}',
 };
 export function v2Msg(code: string, vars: Record<string, string>): string {
