@@ -78,17 +78,24 @@ export function applyTheoremFn(
   const poolFacts = pool
     .filter(({ pp }) => pp !== undefined && pp.color !== 'gray')
     .map(({ pp }) => ({ propId: pp!.id, stmt: canonQuant(assertedForm(pp!)) }));
+  const nonGrayColors = pool
+    .filter(({ pp }) => pp !== undefined && pp.color !== 'gray')
+    .map(({ pp }) => pp!.color);
   const matchedColors: PropColor[] = [];
   for (let i = 0; i < condStmts.length; i++) {
     const cond = canonQuant(condStmts[i]!);
-    const hit = pool.find(({ pp }) =>
-      pp !== undefined && pp.color !== 'gray' &&
-      matchEstablished(cond, poolFacts, st) !== null,
-    );
-    if (hit === undefined || hit.pp === undefined) {
+    if (matchEstablished(cond, poolFacts, st) === null) {
       return err('E2_PRECONDITION_MISSING', { thm: def.zhName, missing: `第 ${i + 1} 条条件命题未在所给命题中确立` });
     }
-    matchedColors.push(hit.pp.color);
+    // 颜色归属（fix round 1，审查 Important）：一条条件可由多条所给命题承载，按引用顺序取首个
+    // 非灰命中会把蓝承载的条件记成排在前面的黄（['N1','U'] 顺序下有上界实由蓝承载）——逐条收集
+    // 能独立承载本条件的非灰池成员颜色，取最高（蓝>绿>黄）；条件靠多条命题拼合才成立时无单独
+    // 承载者，退而取全体非灰所给命题的最高色（保守记强色）
+    const carriers = pool
+      .filter(({ pp }) => pp !== undefined && pp.color !== 'gray' &&
+        matchEstablished(cond, [{ propId: pp.id, stmt: canonQuant(assertedForm(pp)) }], st) !== null)
+      .map(({ pp }) => pp!.color);
+    matchedColors.push(inheritedColor(carriers.length > 0 ? carriers : nonGrayColors));
   }
   // ④ 产出
   if (def.outputs === undefined || def.outSort === null) return err('E2_FN_ARG_BAD', { thm: def.zhName, reason: '该定理为判定型，请使用判定型句式' });

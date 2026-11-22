@@ -40,6 +40,14 @@ describe('applyTheoremFn 四道关卡', () => {
     expect(st.props['s.p']!.owner).toBe('s');
     expect(st.props['s.r']!.color).toBe('blue');
   });
+  it('①b 前提顺序 [黄,蓝]：条件由蓝承载 → 输出仍继承蓝（fix round 1）', () => {
+    // 修复前该断言为 yellow：前提关按引用顺序取首个非灰命中，条件①（有上界）实由蓝 U 承载，
+    // 却记了排在前面的黄 N1——违反"多条件取优先级最高（蓝>绿>黄）"
+    const r = applyTheoremFn(supScenario(), noAuditor, 'sup', ['set ℕ'], 's', ['N1', 'U']);
+    expect(r.ok).toBe(true);
+    expect(r.state!.props['s.p']!.color).toBe('blue');
+    expect(r.state!.props['s.r']!.color).toBe('blue');
+  });
   it('② 白名单外 → E2_THEOREM_NOT_ALLOWED', () => {
     const st = supScenario();
     const stripped = { ...st, cfg: { ...st.cfg, allowedTheoremFns: [] } };
