@@ -10,6 +10,10 @@ export const V2_TEMPLATES: Record<string, string> = {
   E1_UNINTRODUCED_VAR: '变量「{name}」尚未引入。',
   // Task 12：定理函数参数无法解析/排序不符（白名单/前提缺失沿用 v1 的 E2_THEOREM_NOT_ALLOWED / E2_PRECONDITION_MISSING）
   E2_FN_ARG_BAD: '「{thm}」的参数不合法：{reason}',
+  // 终审 I1：三类错误码此前无模板、界面对用户显示裸码（中文语义与 v1 feedback.ts 一致）
+  E0_UNKNOWN_TEMPLATE: '未知的句式或定理「{id}」，请从列表中选择。',
+  E2_THEOREM_NOT_ALLOWED: '本题只允许使用：{allowed}。「{thm}」不在本题白名单中。',
+  E2_PRECONDITION_MISSING: '引用「{thm}」前需先确立前提：{missing}。',
   E5_UNKNOWN_PROP: '命题「{id}」尚未声明。',
   E5_SELF_REFERENCE: '（{id}）⟹（{id}）是自环，不构成推导。',
   E5_PREMISE_CONTRADICTION: '{reason}',
@@ -26,6 +30,8 @@ export const V2_TEMPLATES: Record<string, string> = {
   W_ALREADY_GREEN: '{reason}',
   W_NOTICE_YELLOW: '「{id}」保持黄色（未验证；CAD 无法判定）。',
   W_NOTICE_FALSE: '注意：该命题疑似不成立（反例：{cex}），已保持黄色——请检查后再使用。',
+  // 终审 M1：CAD 判 fails 但求解器未给出反例数值时的无数值版文案
+  W_NOTICE_FALSE_NOCEX: '注意：CAD 判定该命题不成立（无反例数值），已保持黄色——请检查后再使用。',
   // Task 13：证毕条件关/结论关与证明完成
   E7_QED_CONDITION_MISSING: '尚不能证毕：第 {group} 组题目条件还没有被「依题意」确立为绿。',
   E7_QED_CONCLUSION_MISSING: '尚不能证毕：还没有任何与题目结论等价的命题被证明为绿。',

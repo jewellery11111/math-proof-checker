@@ -279,6 +279,8 @@ function serializeTerm(t: Term): string {
       return `${serializeTerm(t.f)}_{${serializeTerm(t.arg)}}`;
     case 'binop':
       return `(${serializeTerm(t.left)}${t.op === 'plus' ? '+' : t.op === 'minus' ? '−' : t.op === 'times' ? '*' : '/'}${serializeTerm(t.right)})`;
+    case 'pow':
+      return `${serializeTerm(t.base)}**${serializeTerm(t.exp)}`;
     case 'abs':
       return `|${serializeTerm(t.inner)}|`;
     case 'interval':

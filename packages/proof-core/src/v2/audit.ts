@@ -80,7 +80,7 @@ export function canonQuant(s: Stmt): Stmt {
           : { kind: 'and', parts: [guard, s.body] };                     // 限制作合取（存在强化，防空洞真）
         return { kind: s.kind, var: s.var, sort: 'Real', body: canonQuant(inner) };
       }
-      const sort2 = s.sort === 'Nat' || s.sort === 'Int' ? 'Real' : s.sort;
+      const sort2: Sort = s.sort;   // 上分支已截住 Nat/Int，此处恒为原排序（终审 M6：删恒假比较）
       return { kind: s.kind, var: s.var, sort: sort2, body: canonQuant(s.body) };
     }
     case 'atom': return s;
@@ -109,8 +109,44 @@ export function matchEstablished(target: Stmt, facts: EstablishedFact[], st: Led
   // 其余后卫递归归约；不适用则回退整条比较）
   const isBuiltinSet = (x: Term): boolean => x.kind === 'var' && ['ℕ', 'ℚ', 'ℤ', 'ℝ'].includes(x.name);
   const numVal = (x: Term): number | null => x.kind === 'num' ? Number(x.value) : null;
-  const trivialGuard = (g: Stmt): boolean => {
-    if (g.kind === 'atom' && g.pred === 'in' && isBuiltinSet(g.args[1]!)) return true;
+  // 终审 I3：in(t, 内建数集) 守卫收窄——先前对任意被代项恒真，会把 ℕ 限定的全称实例化到
+  // ℝ 排序候选（如 ∀ℕ t,t≤x0 ⟹ x0≥m+1、m 为 ℝ），不健全。改为按被代项排序上下文判定：
+  const NAT_FAMILY: Sort[] = ['Nat', 'NatPos', 'Int'];
+  const RAT_FAMILY: Sort[] = ['Rat', 'RatPos'];
+  const SEQ_FAMILY: Sort[] = ['Seq', 'IntSeq', 'IntvSeq', 'IntvSeqOpen', 'IntvSeqClosed'];
+  const sortOf = (t: Term): Sort | null => {
+    switch (t.kind) {
+      case 'var': {
+        // 排序上下文：先查账本登记（seq 族按 aₙ 约定落 Real，与 inferSortV2 一致），
+        // 未登记时退回解析期嵌入排序（ENV/量词局部；走查 m∈ℕ 见证即走此路）
+        const registered = st.vars[t.name]?.sort;
+        if (registered !== undefined) return SEQ_FAMILY.includes(registered) ? 'Real' : registered;
+        return t.sort;
+      }
+      case 'num':
+        return 'Real';
+      case 'binop': {
+        if (t.op !== 'plus') return 'Real';
+        // 后继闭包：Nat/Int 族项 + 数值字面量/同族项（m+1、n+m）仍是 Nat/Int
+        const l = sortOf(t.left); const r = sortOf(t.right);
+        const natish = (s: Sort | null): boolean => s !== null && NAT_FAMILY.includes(s);
+        if (natish(l) && (t.right.kind === 'num' || natish(r))) return l;
+        if (natish(r) && (t.left.kind === 'num' || natish(l))) return r;
+        return 'Real';
+      }
+      default:
+        return null;
+    }
+  };
+  const trivialGuard = (g: Stmt, sortOf: (t: Term) => Sort | null): boolean => {
+    if (g.kind === 'atom' && g.pred === 'in' && isBuiltinSet(g.args[1]!)) {
+      const setName = (g.args[1] as { name: string }).name;
+      if (setName === 'ℝ') return true;   // t∈ℝ 恒真
+      const s = sortOf(g.args[0]!);
+      if (s === null) return false;
+      if (setName === 'ℚ') return RAT_FAMILY.includes(s);
+      return NAT_FAMILY.includes(s);      // ℕ/ℤ：Nat/NatPos/Int 排序族
+    }
     if (g.kind === 'atom' && ['lt', 'le', 'gt', 'ge', 'eq', 'ne'].includes(g.pred) && g.args.length === 2) {
       const a = numVal(g.args[0]!); const b = numVal(g.args[1]!);
       if (a !== null && b !== null) {
@@ -126,7 +162,7 @@ export function matchEstablished(target: Stmt, facts: EstablishedFact[], st: Led
       let inst = substStmt(f.stmt.body, { [v]: t });
       if (inst.kind === 'implies') {
         const g = inst.antecedent;
-        if (trivialGuard(g) || (depth < GUARD_DEPTH_MAX && matchEstablished(g, facts, st, depth + 1) !== null)) inst = inst.consequent;
+        if (trivialGuard(g, sortOf) || (depth < GUARD_DEPTH_MAX && matchEstablished(g, facts, st, depth + 1) !== null)) inst = inst.consequent;
       }
       if (alphaEqualSym(target, inst)) return { propId: f.propId, via: `全称消去（${v}:=${termKey(t)}）` };
     }

@@ -1,7 +1,7 @@
 // 注意语句（spec §6.7）：不审计直接黄；后台 CAD 有效则升绿（第三轮裁决一.4）
 import { fb } from '../feedback';
 import { v2Msg } from './messages';
-import type { LedgerState } from './types';
+import type { LedgerState, PropBadge, PropColor } from './types';
 import type { Sort } from '../types';
 import { assertedForm } from './types';
 import { setColor } from './ledger';
@@ -9,22 +9,31 @@ import { conjuncts } from '../matcher';
 import type { HandlerResult } from './decl';
 import type { SemanticAuditor } from './auditor';
 
+// 终审 I7：notice 只升级不降级——灰0 < 黄1 < 绿2 < 蓝3，当前色不低于目标色时不改色
+const COLOR_RANK: Record<PropColor, number> = { gray: 0, yellow: 1, green: 2, blue: 3 };
+
 export function applyNotice(st: LedgerState, auditor: SemanticAuditor, prop: string): HandlerResult {
   const p = st.props[prop];
   if (p === undefined) return { state: null, feedback: [fb.error('E5_UNKNOWN_PROP' as never, v2Msg('E5_UNKNOWN_PROP', { id: prop }))], ok: false };
   const target = assertedForm(p);
   const parts = conjuncts(target);
   const verdicts = parts.map((c) => auditor.implies([], c));
+  const raise = (color: PropColor, badge: PropBadge = null): LedgerState =>
+    COLOR_RANK[p.color] >= COLOR_RANK[color] ? st : setColor(st, prop, color, badge);
   if (verdicts.every((v) => v.verdict === 'holds')) {
-    const out = setColor(st, prop, 'green', 'cad-verified');
+    const out = raise('green', 'cad-verified');
     return { state: out, feedback: [fb.ok('OK_STEP', `注意到「${prop}」成立（CAD 已验证）。`)], ok: true };
   }
   const failed = verdicts.find((v) => v.verdict === 'fails');
-  if (failed !== undefined && failed.counterexample !== undefined) {
-    const cex = Object.entries(failed.counterexample.assignments).map(([k, v]) => `${k}=${v}`).join(', ');
-    const out = setColor(st, prop, 'yellow');
-    return { state: out, feedback: [fb.warn('W_NOTICE_FALSE' as never, v2Msg('W_NOTICE_FALSE', { cex }))], ok: true };
+  if (failed !== undefined) {
+    const out = raise('yellow');
+    if (failed.counterexample !== undefined) {
+      const cex = Object.entries(failed.counterexample.assignments).map(([k, v]) => `${k}=${v}`).join(', ');
+      return { state: out, feedback: [fb.warn('W_NOTICE_FALSE' as never, v2Msg('W_NOTICE_FALSE', { cex }))], ok: true };
+    }
+    // 终审 M1：CAD 判 fails 但无数值反例时不再复用「CAD 无法判定」文案
+    return { state: out, feedback: [fb.warn('W_NOTICE_FALSE_NOCEX' as never, v2Msg('W_NOTICE_FALSE_NOCEX', {}))], ok: true };
   }
-  const out = setColor(st, prop, 'yellow');
+  const out = raise('yellow');
   return { state: out, feedback: [fb.warn('W_NOTICE_YELLOW' as never, v2Msg('W_NOTICE_YELLOW', { id: prop }))], ok: true };
 }

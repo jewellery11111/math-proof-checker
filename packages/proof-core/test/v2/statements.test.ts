@@ -27,7 +27,8 @@ describe('语句解析', () => {
   });
   it('contradiction / notice / translate', () => {
     expect(parseContradictionStep('(J3)与(J4)矛盾，故(T)').ok).toBe(true);
-    expect(parseNoticeStep('注意到(N1)').ok && parseNoticeStep('注意到(N1)').value.prop === 'N1').toBe(true);
+    const n = parseNoticeStep('注意到(N1)');
+    expect(n.ok && n.value.prop === 'N1').toBe(true);
     expect(parseTranslateStep('依题意：(T)').ok).toBe(true);
   });
   it('theoremFn：函数型与判定型', () => {

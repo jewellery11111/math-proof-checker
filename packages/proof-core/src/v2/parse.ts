@@ -55,6 +55,10 @@ class Lexer {
 const SORT_KEYS = Object.keys(SORT_WORDS).sort((a, b) => b.length - a.length);
 const RELS: Record<string, string> = { '<': 'lt', '≤': 'le', '>': 'gt', '≥': 'ge', '=': 'eq', '≠': 'ne', '∈': 'in', '⊂': 'subset' };
 
+// 终审 I6：语义错误须穿透 declGroup 的回溯 catch——回溯只针对「形状不像声明组」的解析失败
+//（如 (a+b)*2 整段试声明组），形状已成立后的语义冲突被吞掉会报成无关的解析错误
+class SemanticError extends Error {}
+
 class Parser {
   lx: Lexer;
   local: Record<string, Sort> = {};
@@ -75,6 +79,10 @@ class Parser {
     const starred = this.lx.take('*') !== null;
     const name = this.lx.name();
     if (name === null) { this.lx.pos = save; return null; }
+    // 终审 I6：*name 引用已有变量但排序不符，此前静默降级为 new（同名新变量遮蔽旧变量）——改为报错
+    if (starred && this.env[name] !== undefined && this.env[name] !== sort) {
+      throw new SemanticError(`变量「${name}」已存在且排序不符（${String(this.env[name])} ≠ ${sort}），如需引用请保持一致排序`);
+    }
     if (!starred && (this.local[name] !== undefined || this.env[name] !== undefined)) {
       throw new Error(`形参「${name}」与已有变量重名，如指现有变量请加 *`);
     }
@@ -108,6 +116,7 @@ class Parser {
       if (this.lx.take(')') === null) throw new Error('声明组缺右括号');
       return true;
     } catch (e) {
+      if (e instanceof SemanticError) throw e;
       this.lx.pos = save; this.params = [];
       void e; return false;
     }
@@ -116,13 +125,30 @@ class Parser {
   expr(): Stmt {
     const q = this.lx.peek();
     if (q === '∀' || q === '∃') return this.quantified(q === '∀' ? 'forall' : 'exists');
-    const left = this.cmp();
-    // 控制器裁决 Q4：∧/∨ 与 ∩/∪ 同级同义——spec 符号表（L84）两者并列，§3.6/§6 公式文本用 ∧（L323 还用 ∨）
-    const op = this.lx.take('⟶', '∩', '∪', '∧', '∨');
-    if (op === null) return left;
-    const right = this.expr();
-    if (op === '⟶') return { kind: 'implies', antecedent: left, consequent: right };
-    return { kind: op === '∩' || op === '∧' ? 'and' : 'or', parts: [left, right] };
+    return this.implExpr();
+  }
+
+  // 终审 I5：⟶ 优先级低于 ∩/∪/∧/∨ 且右结合——「P ∩ Q ⟶ R」是 (P∧Q)⟹R，而非 P∧(Q⟹R)
+  implExpr(): Stmt {
+    const left = this.andOrExpr();
+    if (this.lx.take('⟶') !== null) {
+      return { kind: 'implies', antecedent: left, consequent: this.implExpr() };
+    }
+    return left;
+  }
+
+  // 控制器裁决 Q4：∧/∨ 与 ∩/∪ 同级同义——spec 符号表（L84）两者并列，§3.6/§6 公式文本用 ∧（L323 还用 ∨）
+  andOrExpr(): Stmt {
+    // 连接词右操作数位置的内嵌量词（a∈A ∧ ∀t∈A, …）在此拦截——原 expr 右递归走 expr()，
+    // 拆级后本函数承担该位置，保持既有解析行为
+    const q = this.lx.peek();
+    if (q === '∀' || q === '∃') return this.quantified(q === '∀' ? 'forall' : 'exists');
+    let left = this.cmp();
+    for (;;) {
+      const op = this.lx.take('∩', '∪', '∧', '∨');
+      if (op === null) return left;
+      left = { kind: op === '∩' || op === '∧' ? 'and' : 'or', parts: [left, this.andOrExpr()] };
+    }
   }
 
   cmp(): Stmt {

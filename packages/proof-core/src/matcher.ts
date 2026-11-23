@@ -36,7 +36,12 @@ function alphaTerm(a: Term, b: Term, m: VarMap): boolean {
       return alphaTerm(a.seq, (b as typeof a).seq, m);
     case 'interval': {
       const bb = b as typeof a;
-      return alphaTerm(a.lo, bb.lo, m) && alphaTerm(a.hi, bb.hi, m);
+      // 端点闭性参与结构等价：(0,1) 与 [0,1] 不是同一区间（clo 缺省按闭区间约定）
+      return alphaTerm(a.lo, bb.lo, m) && alphaTerm(a.hi, bb.hi, m) && (a.clo ?? 'closed') === (bb.clo ?? 'closed');
+    }
+    case 'pow': {
+      const bb = b as typeof a;
+      return alphaTerm(a.base, bb.base, m) && alphaTerm(a.exp, bb.exp, m);
     }
     case 'apply': {
       const bb = b as typeof a;
@@ -132,7 +137,9 @@ function substTerm(t: Term, m: Record<string, Term>): Term {
     case 'rangeOf':
       return { kind: 'rangeOf', seq: substTerm(t.seq, m) };
     case 'interval':
-      return { kind: 'interval', lo: substTerm(t.lo, m), hi: substTerm(t.hi, m) };
+      return { kind: 'interval', lo: substTerm(t.lo, m), hi: substTerm(t.hi, m), clo: t.clo };
+    case 'pow':
+      return { kind: 'pow', base: substTerm(t.base, m), exp: substTerm(t.exp, m) };
     case 'apply':
       return { kind: 'apply', f: substTerm(t.f, m), arg: substTerm(t.arg, m) };
     case 'setComp': {
@@ -277,6 +284,8 @@ export function freeTermVars(t: Term): string[] {
       return freeTermVars(t.seq);
     case 'interval':
       return [...freeTermVars(t.lo), ...freeTermVars(t.hi)];
+    case 'pow':
+      return [...freeTermVars(t.base), ...freeTermVars(t.exp)];
     case 'apply':
       return [...freeTermVars(t.f), ...freeTermVars(t.arg)];
     case 'setComp':

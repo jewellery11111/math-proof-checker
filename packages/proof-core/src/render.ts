@@ -21,6 +21,8 @@ export function termToZh(t: Term): string {
       const op = t.op === 'plus' ? '+' : t.op === 'minus' ? '−' : t.op === 'times' ? '·' : '/';
       return `(${termToZh(t.left)} ${op} ${termToZh(t.right)})`;
     }
+    case 'pow':
+      return `${termToZh(t.base)}^${termToZh(t.exp)}`;
     case 'rangeOf':
       return `${termToZh(t.seq)} 的取值集合`;
     case 'interval':
@@ -119,6 +121,8 @@ export function termToLatex(t: Term): string {
       if (t.op === 'times') return `${l} \\cdot ${r}`;
       return `${l} / ${r}`;
     }
+    case 'pow':
+      return `${termToLatex(t.base)}^{${termToLatex(t.exp)}}`;
     case 'rangeOf':
       return `\\text{取值集合}\\left(${termToLatex(t.seq)}\\right)`;
     case 'interval':
@@ -162,6 +166,11 @@ function sortZh(sort: Sort): string {
   const map: Record<Sort, string> = {
     Real: '\\mathbb{R}', Nat: '\\mathbb{N}', Seq: '\\text{数列}',
     RSet: '\\text{实数集}', IntSeq: '\\text{闭区间列}', Cover: '\\text{覆盖}',
+    // v2 新增 Sort（spec §3.2）：数集沿用 \\mathbb、其余按本表 \\text{中文} 风格
+    RealPos: '\\mathbb{R}^{+}', Rat: '\\mathbb{Q}', RatPos: '\\mathbb{Q}^{+}',
+    NatPos: '\\mathbb{N}^{+}', Int: '\\mathbb{Z}',
+    Intv: '\\text{区间}', IntvOpen: '\\text{开区间}', IntvClosed: '\\text{闭区间}',
+    IntvSeq: '\\text{区间列}', IntvSeqOpen: '\\text{开区间列}', IntvSeqClosed: '\\text{闭区间列}',
   };
   return map[sort];
 }

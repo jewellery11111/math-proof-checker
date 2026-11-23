@@ -20,7 +20,9 @@ describe('assertedForm 断言闭包（spec §3.2）', () => {
     );
     const s = assertedForm(entry);
     expect(s.kind).toBe('forall');            // formal 在最外层（params 逆序折叠）
+    if (s.kind !== 'forall') return;
     expect(s.body.kind).toBe('exists');       // new 在其内
+    if (s.body.kind !== 'exists') return;
     expect(s.body.body).toEqual(gt(vr('x0', 'Real'), vr('n', 'Nat')));
   });
   it('无参数命题原样返回', () => {

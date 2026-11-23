@@ -8,7 +8,9 @@ import { parseFormula } from '../../src/v2/parse';
 import type { LedgerState, PropColor, PropEntry } from '../../src/v2/types';
 import type { Sort } from '../../src/types';
 
-const ENV: Record<string, Sort> = { x: 'Real', y: 'Real', s: 'Real', x0: 'Real', m: 'Real' };
+// 终审 I3（修复波联动）：m 语义上是 ℕ 见证（走查例 1 同款）——trivialGuard 收窄后
+// 全称消去用例的被代项 m+1 需要 ℕ 族排序上下文
+const ENV: Record<string, Sort> = { x: 'Real', y: 'Real', s: 'Real', x0: 'Real', m: 'Nat' };
 const P = (text: string): PropEntry['formula'] => {
   const r = parseFormula(text, ENV);
   if (!r.ok) throw new Error(`${text}: ${r.reason}`);
@@ -101,5 +103,26 @@ describe('判断语句审计（第三轮裁决 #2）', () => {
     const au = tableAuditor({}, { [`${stmtKey(P('x>5 ∩ x<1'))}`]: 'unsat' });
     const r = judge(st, au, ['W'], 'Y');
     expect(r.feedback[0]!.code).toBe('E5_PREMISE_CONTRADICTION');
+  });
+});
+
+// 终审 I3：in(_, 内建数集) 守卫收窄后的健全性——ℕ 限定的全称不得实例化到 ℝ 排序候选。
+// 独立 describe + 独立 env（m 为 'Real'）：与模块 ENV（m:'Nat'）的正例语义有意相对。
+describe('I3 守卫收窄健全性（终审修复波）', () => {
+  const ENV_REAL_M: Record<string, Sort> = { ...ENV, m: 'Real' };
+  const PReal = (text: string): PropEntry['formula'] => {
+    const r = parseFormula(text, ENV_REAL_M);
+    if (!r.ok) throw new Error(`${text}: ${r.reason}`);
+    return r.value.formula;
+  };
+  it('∀ℕ t,t≤x0（蓝）⟹ x0≥m+1（m 为 ℝ）：守卫不剥、结构不中、CAD 键不给 → E5_NOT_AUDITABLE', () => {
+    let st = mkLedger();
+    st = declareProp(st, { id: 'U2', params: [], formula: PReal('∀ℕ t, t≤x0'), color: 'blue', badge: null, source: 'declared' });
+    st = declareProp(st, { id: 'Q2', params: [], formula: PReal('x0≥m+1'), color: 'gray', badge: null, source: 'declared' });
+    const r = judge(st, noAuditor, ['U2'], 'Q2');
+    expect(r.ok).toBe(false);
+    expect(r.feedback[0]!.code).toBe('E5_NOT_AUDITABLE');
+    expect(r.state).toBeNull();
+    expect(st.edges.length).toBe(0);
   });
 });

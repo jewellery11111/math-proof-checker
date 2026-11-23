@@ -27,6 +27,7 @@ describe('parseFormula', () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.value.formula.kind).toBe('forall');
+    if (r.value.formula.kind !== 'forall') return;
     expect(r.value.formula.body.kind).toBe('implies');   // b>0 作为前件
     expect(r.value.params).toEqual([]);                  // 量词变量不是 ParamDecl
   });
@@ -44,6 +45,7 @@ describe('parseFormula', () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.value.formula.kind).toBe('and');
+    if (r.value.formula.kind !== 'and') return;
     expect(r.value.formula.parts[1]!.kind).toBe('forall');
   });
   it('形参捕获：局部名与 env 重名报错', () => {
@@ -61,5 +63,25 @@ describe('parseFormula', () => {
     const args = (r.value.formula as { args: { kind: string; value?: string }[] }).args;
     expect(args[0]!.kind).toBe('num');
     expect(args[1]!.value).toBe('0');
+  });
+});
+
+describe('终审修复波：⟶ 优先级与 *引用排序关', () => {
+  it('I5：⟶ 优先级低于 ∩/∪——x∈A ∩ y∈B ⟶ x≤y 为 imp(and(in,in), le)，而非 and(in, imp)', () => {
+    const r = parseFormula('x∈A ∩ y∈B ⟶ x≤y', { A: 'RSet', B: 'RSet', x: 'Real', y: 'Real' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const f = r.value.formula;
+    expect(f.kind).toBe('implies');
+    if (f.kind !== 'implies') return;
+    expect(f.antecedent.kind).toBe('and');
+    if (f.antecedent.kind !== 'and') return;
+    expect(f.antecedent.parts.map((p) => (p.kind === 'atom' ? p.pred : `?${p.kind}`))).toEqual(['in', 'in']);
+    expect(f.consequent).toMatchObject({ kind: 'atom', pred: 'le', args: [{ name: 'x' }, { name: 'y' }] });
+  });
+  it('I6：*引用已有变量且排序不符 → 报错含「排序不符」（不再静默变 new 遮蔽旧变量）', () => {
+    const r = parseFormula('(ℝ *m) m>0', { m: 'Nat' });
+    expect(r.ok).toBe(false);
+    expect(r.ok === false && r.reason).toContain('排序不符');
   });
 });

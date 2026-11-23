@@ -140,11 +140,14 @@ export function applyJudgedFn(
   const facts = establishedFacts(st).map((f) => ({ ...f, stmt: canonQuant(f.stmt) }));
   facts.push({ propId: premiseId, stmt: canonQuant(assertedForm(pp)) });
   facts.push({ propId: conclusionId, stmt: canonQuant(assertedForm(cp)) });
+  // 终审 I2：结论侧模板只与结论命题 cp 自身的断言闭包比对（锚定 cp），不得被前提/上下文事实顶替；
+  // 前提侧模板仍与 pp + 上下文 facts 比对。双向反转时同理（tryOnce 内两行各司其职）。
+  const cpFact = [{ propId: conclusionId, stmt: canonQuant(assertedForm(cp)) }];
   const tryOnce = (premiseTpl: Stmt, conclusionTpl: Stmt): HandlerResult | null => {
     if (matchEstablished(canonQuant(premiseTpl), facts, st) === null) {
       return err('E2_PRECONDITION_MISSING', { thm: def.zhName, missing: '前提侧命题与定理条件不一致' });
     }
-    if (matchEstablished(canonQuant(conclusionTpl), facts, st) === null) {
+    if (matchEstablished(canonQuant(conclusionTpl), cpFact, st) === null) {
       return err('E2_PRECONDITION_MISSING', { thm: def.zhName, missing: '结论侧命题与定理结论不一致' });
     }
     // 输出继承条件命题颜色（裁决一.3）+ 记边；控制器裁决「只升级不降级」：对已绿结论再次判定
