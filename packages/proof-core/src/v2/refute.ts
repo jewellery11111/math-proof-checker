@@ -1,4 +1,5 @@
 // 翻译-直译 / 翻译-反证（spec §6.4–§6.5）
+import type { ErrorCode } from '../feedback';
 import { fb } from '../feedback';
 import { v2Msg } from './messages';
 import type { LedgerState } from './types';
@@ -11,8 +12,8 @@ import { applyDecl, type HandlerResult } from './decl';
 import { parseDeclStep } from './statements';
 import type { SemanticAuditor } from './auditor';
 
-function err(code: string, vars: Record<string, string>): HandlerResult {
-  return { state: null, feedback: [fb.error(code as never, v2Msg(code, vars))], ok: false };
+function err(code: ErrorCode, vars: Record<string, string>): HandlerResult {
+  return { state: null, feedback: [fb.error(code, v2Msg(code, vars))], ok: false };
 }
 
 /** 等价：结构一致，或 CAD 双向 holds（stub 下退化为结构） */
@@ -28,7 +29,7 @@ function equivalent(st: LedgerState, auditor: SemanticAuditor, formula: ReturnTy
 export function applyTranslate(st: LedgerState, auditor: SemanticAuditor, conclusion: string): HandlerResult {
   const p = st.props[conclusion];
   if (p === undefined) return err('E5_UNKNOWN_PROP', { id: conclusion });
-  if (p.color === 'green') return { state: st, feedback: [fb.warn('W_ALREADY_GREEN' as never, '该命题已是绿色。')], ok: true };
+  if (p.color === 'green') return { state: st, feedback: [fb.warn('W_ALREADY_GREEN', '该命题已是绿色。')], ok: true };
   const target = assertedForm(p);
   const groups = st.cfg.conditionGroups;
   if (groups.length === 0) return err('E6_COND_NOT_RECAP', { reason: '本题没有已录条件命题，无需依题意。' });
@@ -71,10 +72,16 @@ export function applyRefute(
   // 而目标的形参自由时（如 T=x>0）经典否定是自由变元形式 x≤0——仅比对闭包形式时
   // 简报自带的内联声明测试必败。故闭包形式不匹配时回退用声明的公式本体比对
   // （new 变量的 ∃ 折叠仍由闭包形式承担，量词翻转场景不受影响）。
+  // 终审 T9（交接⑥）：回退必须是**双裸比较**（两侧声明公式本体 tRaw/nRaw），
+  // 不能只把 n 侧裸化（tForm vs nRaw 的混合形）——目标带 formal 形参时 tForm=∀x.P 的
+  // 否定归一为 ∃x.¬P，与 nRaw 形状恒失配，正确否定被误拒；混合形也锚不住逐点互否，
+  // 会放行比 ¬t 更强的反设（裸形对裸形才两侧对称锚定）。反设与目标同形参开形互否
+  // （T=(ℝ x) x>0、S=(ℝ x) x≤0）由此放行——refute.test.ts 回归锁两条。
   const tForm = assertedForm(out.props[target]!);
   const nEntry = out.props[negate]!;
   const nForm = assertedForm(nEntry);
-  if (!negationPair(tForm, nForm) && !negationPair(tForm, nEntry.formula)) {
+  const tRaw = out.props[target]!.formula;
+  if (!negationPair(tForm, nForm) && !negationPair(tRaw, nEntry.formula)) {
     abortBranch(out);
     return err('E6_REFUTE_NOT_NEGATION', { negate, target, hint: `正确的经典否定形如：${JSON.stringify(nForm).slice(0, 80)}…` });
   }

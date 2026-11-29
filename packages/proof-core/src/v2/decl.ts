@@ -1,5 +1,5 @@
 // 命题语句 / 构造语句（spec §6.1–§6.2）。声明不做真值审计。
-import type { Feedback } from '../feedback';
+import type { Feedback, ErrorCode } from '../feedback';
 import { fb } from '../feedback';
 import { v2Msg } from './messages';
 import type { LedgerState, ParamDecl, PropEntry } from './types';
@@ -9,8 +9,8 @@ import type { Sort, Term, Stmt } from '../types';
 
 export type HandlerResult = { state: LedgerState | null; feedback: Feedback[]; ok: boolean };
 
-function err(code: string, vars: Record<string, string>): HandlerResult {
-  return { state: null, feedback: [fb.error(code as never, v2Msg(code, vars))], ok: false };
+function err(code: ErrorCode, vars: Record<string, string>): HandlerResult {
+  return { state: null, feedback: [fb.error(code, v2Msg(code, vars))], ok: false };
 }
 
 const NUMERIC: Sort[] = ['Real', 'RealPos', 'Rat', 'RatPos'];

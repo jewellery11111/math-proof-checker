@@ -18,6 +18,16 @@ function withT() {
   return st;
 }
 
+// 交接⑥（终审 T9）：目标带 formal 形参——闭包形 tForm=∀x.x>0 与反设两侧（闭包/裸）都形状失配，
+// 否定审计必须回退到两侧裸形比对才能放行。简报测试稿的 withT() 目标无形参（其两条与上方
+// 「经典否定通过 / 非否定」形状重复、改前即绿，钉不住回退路径），故按简报测试名描述的场景
+// 构造 formal 形参目标，真正钉住「回退是双裸比较」。
+function withTFormal() {
+  let st = mkLedger(cfg);
+  st = applyDecl(st, 'T', [{ name: 'x', sort: 'Real', kind: 'formal' }], gt(vr('x', 'Real'), num('0'))).state ?? st;
+  return st;
+}
+
 describe('applyTranslate 直译', () => {
   it('与条件组一致 → 绿', () => {
     const r = applyTranslate(withT(), noAuditor, 'T');
@@ -99,5 +109,23 @@ describe('applyRefute 反证', () => {
     expect(closed.vars['x0']).toBeUndefined();
     expect(closed.props['T2']).toBeDefined();
     expect(closed.props['T2']!.color).toBe('green');
+  });
+  // —— 交接⑥（终审 T9）：否定审计回退必须双裸比较（两侧声明公式本体）——
+  it('回退双裸比较：目标带 formal 形参、反设同形参开形互否 → 通过（闭包形 ∃/∀ 折叠下原本失配）', () => {
+    // T=(ℝ x) x>0；S=(ℝ x) x≤0。闭包侧 tForm=∀x.x>0、nForm=∀x.x≤0：¬∀x.x>0 归一为 ∃x.x≤0，
+    // 与 ∀x.x≤0 形状失配（∃ vs ∀）——只比闭包/混合形时正确否定被拒；回退比裸形 x>0 vs x≤0 才互否。
+    let st = withTFormal();
+    st = applyDecl(st, 'S', [{ name: 'x', sort: 'Real', kind: 'formal' }], le(vr('x', 'Real'), num('0'))).state ?? st;
+    const r = applyRefute(st, noAuditor, 'T', 'S');
+    expect(r.ok).toBe(true);
+  });
+  it('双裸比较仍拒绝不互否：x>1 与 x>0', () => {
+    // 防「双裸回退放水」：裸形 x>1 与 x>0 不互否，闭包形亦不互否 → 必须拒（终审 T9：
+    // 比 ¬t 更强的反设不得借回退混入反证分支）
+    let st = withTFormal();
+    st = applyDecl(st, 'S2', [{ name: 'x', sort: 'Real', kind: 'formal' }], gt(vr('x', 'Real'), num('1'))).state ?? st;
+    const r = applyRefute(st, noAuditor, 'T', 'S2');
+    expect(r.ok).toBe(false);
+    expect(r.feedback[0]!.code).toBe('E6_REFUTE_NOT_NEGATION');
   });
 });

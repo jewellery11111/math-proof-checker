@@ -1,4 +1,5 @@
 // 注意语句（spec §6.7）：不审计直接黄；后台 CAD 有效则升绿（第三轮裁决一.4）
+import type { ErrorCode } from '../feedback';
 import { fb } from '../feedback';
 import { v2Msg } from './messages';
 import type { LedgerState, PropBadge, PropColor } from './types';
@@ -14,7 +15,7 @@ const COLOR_RANK: Record<PropColor, number> = { gray: 0, yellow: 1, green: 2, bl
 
 export function applyNotice(st: LedgerState, auditor: SemanticAuditor, prop: string): HandlerResult {
   const p = st.props[prop];
-  if (p === undefined) return { state: null, feedback: [fb.error('E5_UNKNOWN_PROP' as never, v2Msg('E5_UNKNOWN_PROP', { id: prop }))], ok: false };
+  if (p === undefined) return { state: null, feedback: [fb.error('E5_UNKNOWN_PROP', v2Msg('E5_UNKNOWN_PROP', { id: prop }))], ok: false };
   const target = assertedForm(p);
   const parts = conjuncts(target);
   // 有效性检查：结论自证形式（空前提 ⟹ c）；env 取账本登记排序（契约 v2——sortEnv 线程）
@@ -30,11 +31,11 @@ export function applyNotice(st: LedgerState, auditor: SemanticAuditor, prop: str
     const out = raise('yellow');
     if (failed.counterexample !== undefined) {
       const cex = Object.entries(failed.counterexample.assignments).map(([k, v]) => `${k}=${v}`).join(', ');
-      return { state: out, feedback: [fb.warn('W_NOTICE_FALSE' as never, v2Msg('W_NOTICE_FALSE', { cex }))], ok: true };
+      return { state: out, feedback: [fb.warn('W_NOTICE_FALSE', v2Msg('W_NOTICE_FALSE', { cex }))], ok: true };
     }
     // 终审 M1：CAD 判 fails 但无数值反例时不再复用「CAD 无法判定」文案
-    return { state: out, feedback: [fb.warn('W_NOTICE_FALSE_NOCEX' as never, v2Msg('W_NOTICE_FALSE_NOCEX', {}))], ok: true };
+    return { state: out, feedback: [fb.warn('W_NOTICE_FALSE_NOCEX', v2Msg('W_NOTICE_FALSE_NOCEX', {}))], ok: true };
   }
   const out = raise('yellow');
-  return { state: out, feedback: [fb.warn('W_NOTICE_YELLOW' as never, v2Msg('W_NOTICE_YELLOW', { id: prop }))], ok: true };
+  return { state: out, feedback: [fb.warn('W_NOTICE_YELLOW', v2Msg('W_NOTICE_YELLOW', { id: prop }))], ok: true };
 }

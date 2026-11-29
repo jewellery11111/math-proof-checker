@@ -1,4 +1,5 @@
 // 证毕（spec §6.8）：条件关 → 结论关
+import type { ErrorCode } from '../feedback';
 import { fb } from '../feedback';
 import { v2Msg } from './messages';
 import type { LedgerState } from './types';
@@ -7,8 +8,8 @@ import { assertedForm } from './types';
 import { alphaEqualSym } from '../matcher';
 import type { HandlerResult } from './decl';
 
-function err(code: string, vars: Record<string, string>): HandlerResult {
-  return { state: null, feedback: [fb.error(code as never, v2Msg(code, vars))], ok: false };
+function err(code: ErrorCode, vars: Record<string, string>): HandlerResult {
+  return { state: null, feedback: [fb.error(code, v2Msg(code, vars))], ok: false };
 }
 
 export function applyQed(st: LedgerState): HandlerResult {
@@ -24,5 +25,5 @@ export function applyQed(st: LedgerState): HandlerResult {
     group.some((m) => greens.some((g) => alphaEqualSym(g, m))),
   );
   if (!conclHit) return err('E7_QED_CONCLUSION_MISSING', {});
-  return { state: st, feedback: [fb.ok('OK_PROVED' as never, v2Msg('OK_PROVED', {}))], ok: true };
+  return { state: st, feedback: [fb.ok('OK_PROVED', v2Msg('OK_PROVED', {}))], ok: true };
 }

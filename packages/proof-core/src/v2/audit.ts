@@ -112,6 +112,10 @@ export function matchEstablished(target: Stmt, facts: EstablishedFact[], st: Led
   // 终审 I3：in(t, 内建数集) 守卫收窄——先前对任意被代项恒真，会把 ℕ 限定的全称实例化到
   // ℝ 排序候选（如 ∀ℕ t,t≤x0 ⟹ x0≥m+1、m 为 ℝ），不健全。改为按被代项排序上下文判定：
   const NAT_FAMILY: Sort[] = ['Nat', 'NatPos', 'Int'];
+  // 交接⑤（trivialGuard 收紧）：in(·,ℕ) 的接受集不再并入 Int——ℕ⊆ℤ 不反向，
+  // Int 项冒充 ℕ 项剥卫不健全（∀ℕ t 会被实例化到 ℤ 变量）。ℤ 卫只认 Int。
+  // 后继闭包（sortOf 的 natish）仍含 Int：n+m 等 ℤ 项保持 Int，供 ℤ 卫剥除。
+  const NAT_TRIVIAL: Sort[] = ['Nat', 'NatPos'];
   const RAT_FAMILY: Sort[] = ['Rat', 'RatPos'];
   const SEQ_FAMILY: Sort[] = ['Seq', 'IntSeq', 'IntvSeq', 'IntvSeqOpen', 'IntvSeqClosed'];
   const sortOf = (t: Term): Sort | null => {
@@ -145,7 +149,8 @@ export function matchEstablished(target: Stmt, facts: EstablishedFact[], st: Led
       const s = sortOf(g.args[0]!);
       if (s === null) return false;
       if (setName === 'ℚ') return RAT_FAMILY.includes(s);
-      return NAT_FAMILY.includes(s);      // ℕ/ℤ：Nat/NatPos/Int 排序族
+      if (setName === 'ℤ') return s === 'Int';            // 交接⑤：ℤ 卫只认 Int
+      return NAT_TRIVIAL.includes(s);      // ℕ：Nat/NatPos（交接⑤ 去掉 Int）
     }
     if (g.kind === 'atom' && ['lt', 'le', 'gt', 'ge', 'eq', 'ne'].includes(g.pred) && g.args.length === 2) {
       const a = numVal(g.args[0]!); const b = numVal(g.args[1]!);

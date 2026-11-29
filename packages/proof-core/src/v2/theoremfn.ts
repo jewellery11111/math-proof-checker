@@ -1,4 +1,5 @@
 // 定理函数（spec §3.5/§6.0 前提关）：白名单 → 参数 → 前提 → 产出；输出继承条件命题颜色
+import type { ErrorCode } from '../feedback';
 import { fb } from '../feedback';
 import { v2Msg } from './messages';
 import type { LedgerState, PropColor } from './types';
@@ -15,8 +16,8 @@ import type { HandlerResult } from './decl';
 import { inferSortV2 } from './decl';
 import type { SemanticAuditor } from './auditor';
 
-function err(code: string, vars: Record<string, string>): HandlerResult {
-  return { state: null, feedback: [fb.error(code as never, v2Msg(code, vars))], ok: false };
+function err(code: ErrorCode, vars: Record<string, string>): HandlerResult {
+  return { state: null, feedback: [fb.error(code, v2Msg(code, vars))], ok: false };
 }
 const COLOR_RANK: Record<PropColor, number> = { gray: 0, yellow: 1, green: 2, blue: 3 };
 

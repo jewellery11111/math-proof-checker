@@ -1,4 +1,5 @@
 // 矛盾语句（spec §6.6）与放弃反证（增补操作）
+import type { ErrorCode } from '../feedback';
 import { fb } from '../feedback';
 import { v2Msg } from './messages';
 import type { LedgerState } from './types';
@@ -8,8 +9,8 @@ import { closeBranchWith, abortBranch, branchError, setColor } from './ledger';
 import { negationPair } from './audit';
 import type { HandlerResult } from './decl';
 
-function err(code: string, vars: Record<string, string>): HandlerResult {
-  return { state: null, feedback: [fb.error(code as never, v2Msg(code, vars))], ok: false };
+function err(code: ErrorCode, vars: Record<string, string>): HandlerResult {
+  return { state: null, feedback: [fb.error(code, v2Msg(code, vars))], ok: false };
 }
 
 export function applyContradiction(st: LedgerState, left: string, right: string, qed: string): HandlerResult {

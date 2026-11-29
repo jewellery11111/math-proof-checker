@@ -1,5 +1,5 @@
 // 判断语句（spec §6.3）：灰前提可参与审计但含灰支不染色；矛盾检测先行；三层路由
-import type { Feedback } from '../feedback';
+import type { Feedback, ErrorCode } from '../feedback';
 import { fb } from '../feedback';
 import { v2Msg } from './messages';
 import type { LedgerState, PropColor } from './types';
@@ -10,8 +10,8 @@ import type { CexDetail, SemanticAuditor } from './auditor';
 
 const COLOR_RANK: Record<PropColor, number> = { gray: 0, yellow: 1, green: 2, blue: 3 };
 
-function err(code: string, vars: Record<string, string>): { state: null; feedback: Feedback[]; ok: false } {
-  return { state: null, feedback: [fb.error(code as never, v2Msg(code, vars))], ok: false };
+function err(code: ErrorCode, vars: Record<string, string>): { state: null; feedback: Feedback[]; ok: false } {
+  return { state: null, feedback: [fb.error(code, v2Msg(code, vars))], ok: false };
 }
 
 export function judge(

@@ -22,7 +22,37 @@ export type ErrorCode =
   | 'E4_UNVERIFIED_CONTENT'
   | 'OK_STEP'
   | 'OK_GOAL_DISCHARGED'
-  | 'OK_MILESTONE_COMPLETE';
+  | 'OK_MILESTONE_COMPLETE'
+  // —— v2 码收编（交接④，additive：只追加，v1 既有成员不动）——
+  // v2 声明/定理函数关（templates 见 v2/messages.ts）
+  | 'E1_DUP_PROP'
+  | 'E1_VAR_INACTIVE'
+  | 'E1_VAR_SORT'
+  | 'E2_FN_ARG_BAD'
+  // E5 判断/推导审计
+  | 'E5_UNKNOWN_PROP'
+  | 'E5_SELF_REFERENCE'
+  | 'E5_PREMISE_CONTRADICTION'
+  | 'E5_AUDIT_FAILED'
+  | 'E5_NOT_AUDITABLE'
+  // E6 直译/反证/矛盾
+  | 'E6_COND_NOT_RECAP'
+  | 'E6_BRANCH_EXISTS'
+  | 'E6_REFUTE_NOT_NEGATION'
+  | 'E6_CONTRA_NOT_USED'
+  | 'E6_CONTRA_TARGET_MISMATCH'
+  | 'E6_CONTRA_GRAY'
+  | 'E6_CONTRA_NOT_NEGATION'
+  | 'E6_NO_BRANCH'
+  // E7 证毕
+  | 'E7_QED_CONDITION_MISSING'
+  | 'E7_QED_CONCLUSION_MISSING'
+  | 'OK_PROVED'
+  // 注意语句 / 已绿提示
+  | 'W_NOTICE_YELLOW'
+  | 'W_NOTICE_FALSE'
+  | 'W_NOTICE_FALSE_NOCEX'
+  | 'W_ALREADY_GREEN';
 
 export type Severity = 'error' | 'warning' | 'info' | 'success';
 
