@@ -5,3 +5,5 @@ export { atom, fa, ex, imp, andS };
 export const inA = (t: Term, s: Term): Stmt => atom('in', t, s);
 export const subsetA = (a: Term, b: Term): Stmt => atom('subset', a, b);
 export { gt, lt, le, ge, eqS, neS, vr, num } from '../statement';
+// |t| 绝对值项——v2 命名 absT（v1 statement.ts 同构造器名为 abs；v2 翻译/测试统一用 absT）
+export const absT = (t: Term): Term => ({ kind: 'abs', inner: t });
