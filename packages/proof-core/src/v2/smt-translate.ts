@@ -136,7 +136,9 @@ function mentionsIntVar(st: TrState, t: Term): boolean {
 function smtTypeOf(st: TrState, t: Term): 'Int' | 'Real' {
   switch (t.kind) {
     case 'var': return st.intVars.has(t.name) ? 'Int' : 'Real';
-    case 'num': return 'Int';
+    // 整数字面量 → Int；小数字面量（v2 lexer 接受 /^\d+(\.\d+)?/，parse.ts）→ Real——
+    // to_real 定义在 Int→Real，对 0.5 施加会产出 sort 错误的脚本
+    case 'num': return /^-?\d+$/.test(t.value) ? 'Int' : 'Real';
     case 'binop': {
       const l = smtTypeOf(st, t.left);
       const r = smtTypeOf(st, t.right);

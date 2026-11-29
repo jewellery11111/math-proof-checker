@@ -61,6 +61,15 @@ describe('翻译规则细节（spec §7.2 表行）', () => {
     if (r.kind !== 'ok') return;
     expect(r.assertions.join('\n')).toContain('(/ (to_real 1) (to_real n))');
   });
+  it('小数字面量是 SMT Real 字面量：Int 域除法中不包 to_real（to_real 仅 Int→Real）', () => {
+    const env = { m: 'Nat' } as Record<string, Sort>;
+    const r = translateAudit({ sortEnv: env, defs: [], context: [], premises: [eqS(bin('div', num('0.5'), vr('m', 'Nat')), num('0'))], conclusion: undefined });
+    expect(r.kind).toBe('ok');
+    if (r.kind !== 'ok') return;
+    const a = r.assertions.join('\n');
+    expect(a).toContain('(/ 0.5 (to_real m))');
+    expect(a).not.toContain('(to_real 0.5)');
+  });
   it('混合积 (* x n)（两端含变量且有 Int 变量）→ refuse', () => {
     const r = translateAudit({ ...base, context: [], premises: [gt(bin('times', vr('s', 'Real'), vr('m', 'Nat')), num('0'))], conclusion: undefined });
     expect(r.kind).toBe('refuse');
