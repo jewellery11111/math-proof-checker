@@ -8,6 +8,11 @@ import { parseFormula } from '../../src/v2/parse';
 import type { LedgerState, PropColor, PropEntry } from '../../src/v2/types';
 import type { Sort } from '../../src/types';
 
+// 键协议 v2（CAD 计划）：implies 键 = `${ctxKeys.join(' ∩ ')} ‖ ${psKeys.join(' ∩ ')} ⟹ ${cKey}`；
+// satisfiable 键 = ps 键串（judge 把上下文拼进 ps：[...establishedFacts(stmt), ...pForms]）。
+// ctx 段 = establishedFacts(st) 全体（含与 premises 相同的命题）按 establishedFacts 顺序，
+// 与实现传参逐字同序（implies 传 ctxStmts = ctxFacts.map(f => f.stmt)，canon 后）。
+
 // 终审 I3（修复波联动）：m 语义上是 ℕ 见证（走查例 1 同款）——trivialGuard 收窄后
 // 全称消去用例的被代项 m+1 需要 ℕ 族排序上下文
 const ENV: Record<string, Sort> = { x: 'Real', y: 'Real', s: 'Real', x0: 'Real', m: 'Nat' };
@@ -42,7 +47,8 @@ describe('判断语句审计（第三轮裁决 #2）', () => {
   });
   it('3. 含灰支：CAD holds 只记边不染色', () => {
     const st = mk({ G: { text: 'x>5', color: 'gray' }, F: { text: 'x>2', color: 'green' }, Q: { text: 'x>3', color: 'gray' } });
-    const au = tableAuditor({ [`${stmtKey(P('x>5'))} ∩ ${stmtKey(P('x>2'))} ⟹ ${stmtKey(P('x>3'))}`]: 'holds' });
+    // ctx = establishedFacts([F(x>2)]，G 灰不计)；ps = [G(x>5), F(x>2)]
+    const au = tableAuditor({ [`${stmtKey(P('x>2'))} ‖ ${stmtKey(P('x>5'))} ∩ ${stmtKey(P('x>2'))} ⟹ ${stmtKey(P('x>3'))}`]: 'holds' });
     const r = judge(st, au, ['G', 'F'], 'Q');
     expect(r.ok).toBe(true);
     expect(r.state!.props['Q']!.color).toBe('gray');
@@ -50,7 +56,8 @@ describe('判断语句审计（第三轮裁决 #2）', () => {
   });
   it('4. 全绿前提 CAD holds → 优先级染色（绿>黄）', () => {
     const st = mk({ F: { text: 'x>2', color: 'green' }, Y: { text: 'y>1', color: 'yellow' }, Q: { text: 'x+y>3', color: 'gray' } });
-    const au = tableAuditor({ [`${stmtKey(P('x>2'))} ∩ ${stmtKey(P('y>1'))} ⟹ ${stmtKey(P('x+y>3'))}`]: 'holds' });
+    // ctx = establishedFacts([F, Y] 全体，均非灰)；ps = [F, Y]
+    const au = tableAuditor({ [`${stmtKey(P('x>2'))} ∩ ${stmtKey(P('y>1'))} ‖ ${stmtKey(P('x>2'))} ∩ ${stmtKey(P('y>1'))} ⟹ ${stmtKey(P('x+y>3'))}`]: 'holds' });
     const r = judge(st, au, ['F', 'Y'], 'Q');
     expect(r.ok).toBe(true);
     expect(r.state!.props['Q']!.color).toBe('green');
@@ -73,13 +80,15 @@ describe('判断语句审计（第三轮裁决 #2）', () => {
   });
   it('8. 前提 UNSAT（求解器域内）→ E5_PREMISE_CONTRADICTION', () => {
     const st = mk({ A: { text: 'x>5', color: 'green' }, B: { text: 'x<1', color: 'green' }, Q: { text: 'y>0', color: 'gray' } });
-    const au = tableAuditor({}, { [`${stmtKey(P('x>5'))} ∩ ${stmtKey(P('x<1'))}`]: 'unsat' });
+    // satisfiable 键 = judge 拼好的 ps 串：ctx([A,B]) + pForms([A,B]) → 四段
+    const au = tableAuditor({}, { [`${stmtKey(P('x>5'))} ∩ ${stmtKey(P('x<1'))} ∩ ${stmtKey(P('x>5'))} ∩ ${stmtKey(P('x<1'))}`]: 'unsat' });
     const r = judge(st, au, ['A', 'B'], 'Q');
     expect(r.feedback[0]!.code).toBe('E5_PREMISE_CONTRADICTION');
   });
   it('9. CAD 反例 → E5_AUDIT_FAILED 且消息含数值', () => {
     const st = mk({ F: { text: 'x>2', color: 'green' }, Q: { text: 'x>9', color: 'gray' } });
-    const au = tableAuditor({ [`${stmtKey(P('x>2'))} ⟹ ${stmtKey(P('x>9'))}`]: { verdict: 'fails', counterexample: { assignments: { x: '0.5' } } } });
+    // ctx = establishedFacts([F])；ps = [F]
+    const au = tableAuditor({ [`${stmtKey(P('x>2'))} ‖ ${stmtKey(P('x>2'))} ⟹ ${stmtKey(P('x>9'))}`]: { verdict: 'fails', counterexample: { assignments: { x: '0.5' } } } });
     const r = judge(st, au, ['F'], 'Q');
     expect(r.feedback[0]!.code).toBe('E5_AUDIT_FAILED');
     expect(r.feedback[0]!.message).toContain('x=0.5');
@@ -100,7 +109,8 @@ describe('判断语句审计（第三轮裁决 #2）', () => {
   });
   it('12. 单前提自身 UNSAT → E5_PREMISE_CONTRADICTION（空真防护无条件，fix round 1）', () => {
     const st = mk({ W: { text: 'x>5 ∩ x<1', color: 'green' }, Y: { text: 'y>0', color: 'gray' } });
-    const au = tableAuditor({}, { [`${stmtKey(P('x>5 ∩ x<1'))}`]: 'unsat' });
+    // satisfiable 键 = ctx([W]) + pForms([W]) → 同键两段
+    const au = tableAuditor({}, { [`${stmtKey(P('x>5 ∩ x<1'))} ∩ ${stmtKey(P('x>5 ∩ x<1'))}`]: 'unsat' });
     const r = judge(st, au, ['W'], 'Y');
     expect(r.feedback[0]!.code).toBe('E5_PREMISE_CONTRADICTION');
   });

@@ -4,7 +4,7 @@ import { v2Msg } from './messages';
 import type { LedgerState } from './types';
 import type { Sort } from '../types';
 import { assertedForm } from './types';
-import { openBranch, setColor, activateVar, branchError, abortBranch } from './ledger';
+import { openBranch, setColor, activateVar, branchError, abortBranch, envOfState } from './ledger';
 import { negationPair } from './audit';
 import { alphaEqualSym } from '../matcher';
 import { applyDecl, type HandlerResult } from './decl';
@@ -18,8 +18,10 @@ function err(code: string, vars: Record<string, string>): HandlerResult {
 /** 等价：结构一致，或 CAD 双向 holds（stub 下退化为结构） */
 function equivalent(st: LedgerState, auditor: SemanticAuditor, formula: ReturnType<typeof assertedForm>, member: ReturnType<typeof assertedForm>): boolean {
   if (alphaEqualSym(formula, member)) return true;
-  const f = auditor.implies([formula], member);
-  const b = auditor.implies([member], formula);
+  // 契约 v2：sortEnv 取账本；等价双向送审（formula ⟹ member / member ⟹ formula）空上下文
+  const env = envOfState(st);
+  const f = auditor.implies(env, [], [formula], member);
+  const b = auditor.implies(env, [], [member], formula);
   return f.verdict === 'holds' && b.verdict === 'holds';
 }
 

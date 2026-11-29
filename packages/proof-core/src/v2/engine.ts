@@ -2,7 +2,6 @@
 import type { Feedback } from '../feedback';
 import { fb } from '../feedback';
 import type { LedgerState, LedgerStep } from './types';
-import type { Sort } from '../types';
 import {
   parseDeclStep, parseConstructStep, parseRefuteStep, parseContradictionStep, parseNoticeStep, parseTheoremFnStep,
 } from './statements';
@@ -14,6 +13,7 @@ import { applyContradiction, applyAbort } from './contradiction';
 import { applyNotice } from './notice';
 import { applyTheoremFn, applyJudgedFn } from './theoremfn';
 import { applyQed } from './qed';
+import { envOfState } from './ledger';
 import type { SemanticAuditor } from './auditor';
 
 export interface LedgerCheckResult {
@@ -28,8 +28,6 @@ export function createLedgerChecker(auditor: SemanticAuditor): {
 } {
   const parseFail = (reason: string): LedgerCheckResult =>
     ({ state: null, feedback: [fb.error('E0_PARSE_ERROR', reason)], ok: false });
-  const envOfState = (w: LedgerState): Record<string, Sort> =>
-    Object.fromEntries(Object.values(w.vars).map((v) => [v.name, v.sort]));
   const wrap = (r: HandlerResult): LedgerCheckResult => ({ ...r, usedPropIds: undefined });
 
   const dispatch = (st: LedgerState, step: LedgerStep): LedgerCheckResult => {

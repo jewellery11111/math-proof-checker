@@ -6,6 +6,8 @@ import type { LedgerState, LedgerStep } from '../../src/v2/types';
 import { createLedgerChecker } from '../../src/v2/engine';
 import { tableAuditor } from '../../src/v2/auditor';
 import { stmtKey } from '../../src/v2/auditor';
+import { canonQuant } from '../../src/v2/audit';
+import type { Stmt } from '../../src/types';
 
 const P = (text: string) => {
   const r = parseFormula(text, { x0: 'Real', s: 'Real', m: 'Nat', ℕ: 'RSet' });
@@ -13,8 +15,11 @@ const P = (text: string) => {
   return r.value.formula;
 };
 
+// 键协议 v2：ctx 段 = establishedFacts（canon 后闭包）键序列；ps/结论段 = judge 送审的**原始断言闭包**
+// （formal→∀、new→∃；未经 canonQuant）
+const KCtx = (s: Stmt): string => stmtKey(canonQuant(s));
+
 function aud() {
-  // 键 = 判断语句交给 auditor 的**原始断言闭包**（formal→∀、new→∃；未经 canonQuant）
   const m1 = ex('m', 'Nat', gt(vr('m', 'Nat'), bin('minus', vr('s', 'Real'), num('1'))));
   const j1 = ex('m', 'Nat', gt(bin('plus', vr('m', 'Nat'), num('1')), vr('s', 'Real')));
   const S = ex('x0', 'Real', fa('n', 'Nat', ge(vr('x0', 'Real'), vr('n', 'Nat'))));
@@ -23,10 +28,17 @@ function aud() {
   // `lem J1 = (ℕ *m) m+1>s` 的 *m 解析为 ref 参数（保持自由、不折 ∃）——judge 实际送审的
   // 结论闭包是自由变元形式 m+1>s，上方简报原键（∃m 包装）永不命中，按实际闭包补键
   const j1Free = gt(bin('plus', vr('m', 'Nat'), num('1')), vr('s', 'Real'));
+  // 步骤 10 判决时 establishedFacts（st.order 序）= [S, N1, U, s.p, s.r, M1]，全为蓝/黄
+  const N1 = P('1∈ℕ');
+  const sp = P('∀ℝ t, t∈ℕ ⟶ t≤s');           // s.p（sup 输出，A=set ℕ）
+  const sr = P('∀ℝ b>0, ∃ℝ t, t∈ℕ ∩ t>s-b');  // s.r
+  const ctx10 = [S, N1, U, sp, sr, m1].map(KCtx).join(' ∩ ');
+  // 步骤 6 判决时 establishedFacts = [S, N1]（T/U 尚灰；该步结构通道先命中，此键仅兜底）
+  const ctx6 = [S, N1].map(KCtx).join(' ∩ ');
   return tableAuditor({
-    [`${stmtKey(S)} ⟹ ${stmtKey(U)}`]: 'holds',    // 步骤 6 的 CAD 兜底（结构通道若先命中则不经过）
-    [`${stmtKey(m1)} ⟹ ${stmtKey(j1)}`]: 'holds',  // 步骤 10：m>s-1 ⟹ m+1>s（简报原键，实际闭包为下行 ref 形）
-    [`${stmtKey(m1)} ⟹ ${stmtKey(j1Free)}`]: 'holds',  // 步骤 10 补键：J1 的 *m 为 ref → 结论闭包 m+1>s 自由形式
+    [`${ctx6} ‖ ${stmtKey(S)} ⟹ ${stmtKey(U)}`]: 'holds',    // 步骤 6 的 CAD 兜底（结构通道若先命中则不经过）
+    [`${ctx10} ‖ ${stmtKey(m1)} ⟹ ${stmtKey(j1)}`]: 'holds',  // 步骤 10：m>s-1 ⟹ m+1>s（简报原键，实际闭包为下行 ref 形）
+    [`${ctx10} ‖ ${stmtKey(m1)} ⟹ ${stmtKey(j1Free)}`]: 'holds',  // 步骤 10 补键：J1 的 *m 为 ref → 结论闭包 m+1>s 自由形式
   });
 }
 

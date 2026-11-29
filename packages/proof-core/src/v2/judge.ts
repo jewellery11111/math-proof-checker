@@ -4,7 +4,7 @@ import { fb } from '../feedback';
 import { v2Msg } from './messages';
 import type { LedgerState, PropColor } from './types';
 import { assertedForm } from './types';
-import { recordEdge, setColor, activateVar } from './ledger';
+import { recordEdge, setColor, activateVar, envOfState } from './ledger';
 import { establishedFacts, matchEstablished, negationPair, supLeastMatch, canonQuant, type EstablishedFact } from './audit';
 import type { CexDetail, SemanticAuditor } from './auditor';
 
@@ -37,7 +37,8 @@ export function judge(
   }
   // 3. 前提 SAT 检测（求解器域内 UNSAT 视为矛盾——空真防护；无条件执行：
   //    单前提自相矛盾合取式（如 (x>5 ∩ x<1)）同样会经 implies 空真成立任意结论，fix round 1）
-  if (auditor.satisfiable(pForms) === 'unsat') {
+  //    终审 I4：前件 = 上下文 ∧ 前提（establishedFacts 全体拼进 ps——键只含此序列）
+  if (auditor.satisfiable(envOfState(st), [...establishedFacts(st).map((f) => f.stmt), ...pForms]) === 'unsat') {
     return err('E5_PREMISE_CONTRADICTION', { reason: '前提联合不可满足（求解器判定 UNSAT）。' });
   }
   // 4. 三层路由
@@ -50,7 +51,9 @@ export function judge(
   let cex: CexDetail | undefined;
   if (structMatch !== null) verdict = 'structural';
   else {
-    const r = auditor.implies(pForms, target);
+    // 终审 I4：CAD 蕴含以「上下文 ∧ 前提 ⟹ 结论」送审；context = establishedFacts 全体（含与 premises 相同的命题）
+    const ctxStmts = ctxFacts.map((f) => f.stmt);
+    const r = auditor.implies(envOfState(st), ctxStmts, pForms, target);
     if (r.verdict === 'holds') verdict = 'cad-holds';
     else if (r.verdict === 'fails') { verdict = 'cad-fails'; cex = r.counterexample; }
     else verdict = 'unknown';

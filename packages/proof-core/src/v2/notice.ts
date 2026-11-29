@@ -4,7 +4,7 @@ import { v2Msg } from './messages';
 import type { LedgerState, PropBadge, PropColor } from './types';
 import type { Sort } from '../types';
 import { assertedForm } from './types';
-import { setColor } from './ledger';
+import { setColor, envOfState } from './ledger';
 import { conjuncts } from '../matcher';
 import type { HandlerResult } from './decl';
 import type { SemanticAuditor } from './auditor';
@@ -17,7 +17,8 @@ export function applyNotice(st: LedgerState, auditor: SemanticAuditor, prop: str
   if (p === undefined) return { state: null, feedback: [fb.error('E5_UNKNOWN_PROP' as never, v2Msg('E5_UNKNOWN_PROP', { id: prop }))], ok: false };
   const target = assertedForm(p);
   const parts = conjuncts(target);
-  const verdicts = parts.map((c) => auditor.implies([], c));
+  // 有效性检查：结论自证形式（空前提 ⟹ c）；env 取账本登记排序（契约 v2——sortEnv 线程）
+  const verdicts = parts.map((c) => auditor.implies(envOfState(st), [], [c], c));
   const raise = (color: PropColor, badge: PropBadge = null): LedgerState =>
     COLOR_RANK[p.color] >= COLOR_RANK[color] ? st : setColor(st, prop, color, badge);
   if (verdicts.every((v) => v.verdict === 'holds')) {

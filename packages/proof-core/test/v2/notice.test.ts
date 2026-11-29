@@ -6,6 +6,7 @@ import { applyNotice } from '../../src/v2/notice';
 import { tableAuditor, stmtKey } from '../../src/v2/auditor';
 import { setColor } from '../../src/v2/ledger';
 
+// 键协议 v2：notice 送审 implies(env, [], [c], c) → 键 = ` ‖ key(c) ⟹ key(c)`（空 ctx join + 分隔符）
 describe('applyNotice', () => {
   it('默认：保持黄', () => {
     let st = mkLedger();
@@ -17,7 +18,8 @@ describe('applyNotice', () => {
   it('CAD 有效 → 绿 + cad-verified 角标', () => {
     let st = mkLedger();
     st = applyDecl(st, 'N1', [], gt(num('1'), num('0'))).state ?? st;
-    const au = tableAuditor({ [` ⟹ ${stmtKey(gt(num('1'), num('0')))}`]: 'holds' });
+    const k0 = stmtKey(gt(num('1'), num('0')));
+    const au = tableAuditor({ [` ‖ ${k0} ⟹ ${k0}`]: 'holds' });
     const r = applyNotice(st, au, 'N1');
     expect(r.state!.props['N1']!.color).toBe('green');
     expect(r.state!.props['N1']!.badge).toBe('cad-verified');
@@ -26,7 +28,8 @@ describe('applyNotice', () => {
     let st = mkLedger();
     st = applyConstruct(st, { name: 'q', sort: 'Real', kind: 'new' }).state ?? st;
     st = applyDecl(st, 'N1', [], gt(vr('q', 'Real'), num('0'))).state ?? st;
-    const au = tableAuditor({ [` ⟹ ${stmtKey(gt(vr('q', 'Real'), num('0')))}`]: { verdict: 'fails', counterexample: { assignments: { q: '-1' } } } });
+    const kq = stmtKey(gt(vr('q', 'Real'), num('0')));
+    const au = tableAuditor({ [` ‖ ${kq} ⟹ ${kq}`]: { verdict: 'fails', counterexample: { assignments: { q: '-1' } } } });
     const r = applyNotice(st, au, 'N1');
     expect(r.state!.props['N1']!.color).toBe('yellow');
     expect(r.feedback[0]!.message).toContain('q=-1');
@@ -35,7 +38,8 @@ describe('applyNotice', () => {
     let st = mkLedger();
     st = applyDecl(st, 'N1', [], gt(vr('q', 'Real'), num('0'))).state ?? st;
     st = setColor(st, 'N1', 'green');
-    const au = tableAuditor({ [` ⟹ ${stmtKey(gt(vr('q', 'Real'), num('0')))}`]: { verdict: 'fails', counterexample: { assignments: { q: '-1' } } } });
+    const kq2 = stmtKey(gt(vr('q', 'Real'), num('0')));
+    const au = tableAuditor({ [` ‖ ${kq2} ⟹ ${kq2}`]: { verdict: 'fails', counterexample: { assignments: { q: '-1' } } } });
     const r = applyNotice(st, au, 'N1');
     expect(r.ok).toBe(true);
     expect(r.state!.props['N1']!.color).toBe('green');
@@ -43,7 +47,8 @@ describe('applyNotice', () => {
   it('CAD 判 fails 但无反例数值（终审 M1）→ 文案「无反例数值」，不再复用「无法判定」', () => {
     let st = mkLedger();
     st = applyDecl(st, 'N1', [], gt(vr('q', 'Real'), num('0'))).state ?? st;
-    const au = tableAuditor({ [` ⟹ ${stmtKey(gt(vr('q', 'Real'), num('0')))}`]: 'fails' });
+    const kq3 = stmtKey(gt(vr('q', 'Real'), num('0')));
+    const au = tableAuditor({ [` ‖ ${kq3} ⟹ ${kq3}`]: 'fails' });
     const r = applyNotice(st, au, 'N1');
     expect(r.ok).toBe(true);
     expect(r.state!.props['N1']!.color).toBe('yellow');

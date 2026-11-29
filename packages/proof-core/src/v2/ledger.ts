@@ -81,3 +81,8 @@ export function abortBranch(st: LedgerState): LedgerState {
   if (st.branch === null) throw new Error('no branch');
   return rollback({ ...st, refutationTarget: null });
 }
+
+/** 账本变量排序表（auditor sortEnv / parse env 共用） */
+export function envOfState(st: LedgerState): Record<string, import('../types').Sort> {
+  return Object.fromEntries(Object.values(st.vars).map((v) => [v.name, v.sort]));
+}
