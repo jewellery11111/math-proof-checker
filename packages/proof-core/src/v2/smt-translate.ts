@@ -358,6 +358,11 @@ function currentIndexTerm(st: TrState, offset: '+1' | null): Term {
 
 /** resolveBounds：用法名 + def → 端点项（指标已按当前量词代换，Iₙ₊₁ → 端点含 (+ n 1)）与 clo */
 function resolveBounds(st: TrState, usage: string, def: IntervalDef): { lo: Term; hi: Term; clo: IntervalClo } {
+  // 嵌套量词下指标归属有歧义（栈顶绑定名未必是 def 的指标绑定，会静默顶替产生语义错误的
+  // 端点比较）→ 保守 refuse；现库单指标形状不可达（Review fix round 1）
+  if (st.quantStack.length > 1) {
+    throw new TranslateRefuse('嵌套量词下的指标区间不支持（保守拒绝）');
+  }
   const split = splitIndexed(usage);
   if (split === null) throw new TranslateRefuse(`指标区间名记法不支持：${usage}（支持 Iₙ / Iₙ₊₁ / I_n / I_{n+1}）`);
   const idxTerm = currentIndexTerm(st, split.offset);

@@ -92,6 +92,15 @@ describe('指标区间翻译（走查例 2 的核心查询）', () => {
     expect(a).toContain('(<= x (/ (to_real 1) (to_real (+ n 1))))');   // hi closed；混合积不可消 → 保留 /
   });
 
+  it('嵌套量词下的指标区间 → refuse（保守拒绝，防指标被内层无关绑定静默顶替）', () => {
+    const defs: IntervalDef[] = [{ base: 'I', indexName: 'ₙ', lo: num('0'), hi: rec(vr('n', 'Real')), clo: 'closed' }];
+    // ∀n∈ℕ. ∀x∈ℝ. subset(Iₙ₊₁, Iₙ)——内层 x 与指标 n 无关，栈顶取 x 会静默误译
+    const concl = fa('n', 'Real', imp(inA(vr('n', 'Real'), vr('ℕ', 'RSet')),
+      fa('x', 'Real', atom('subset', vr('Iₙ₊₁', 'IntvSeq'), vr('Iₙ', 'IntvSeq')))));
+    const r = translateAudit({ sortEnv: {}, defs, context: [], premises: [], conclusion: concl });
+    expect(r.kind === 'refuse' && r.reason).toContain('嵌套量词');
+  });
+
   it('量词外引用指标区间 / 未定义基名 → refuse（保守）', () => {
     const defs: IntervalDef[] = [{ base: 'I', indexName: 'ₙ', lo: num('0'), hi: num('1'), clo: 'closed' }];
     const topIn = translateAudit({ sortEnv: { x: 'Real' } as Record<string, Sort>, defs, context: [], premises: [inA(vr('x', 'Real'), vr('Iₙ', 'IntvSeq'))], conclusion: undefined });
