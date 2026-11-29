@@ -101,9 +101,9 @@ describe('翻译规则细节（spec §7.2 表行）', () => {
     const hugeExp = translateAudit({ ...base, context: [], premises: [gt(pw(vr('s', 'Real'), num('999999999')), num('0'))], conclusion: undefined });
     expect(hugeExp.kind).toBe('refuse');   // 超大指数不连乘到挂死，保守 refuse
   });
-  it('subset → 「区间代数待 Task 5」refuse；covered → 「族并语法未支持」refuse', () => {
+  it('subset 未定义指标区间 → refuse（Task 5 已接管区间代数分支）；covered → 「族并语法未支持」refuse', () => {
     const sub = translateAudit({ ...base, context: [], premises: [subsetA(vr('I₁', 'IntvSeq'), vr('I₂', 'IntvSeq'))], conclusion: undefined });
-    expect(sub.kind === 'refuse' && sub.reason).toContain('Task 5');
+    expect(sub.kind === 'refuse' && sub.reason).toContain('指标区间未定义');
     const cov = translateAudit({ ...base, context: [], premises: [{ kind: 'atom', pred: 'covered', args: [vr('A', 'Cover'), vr('s', 'Real')] }], conclusion: undefined });
     expect(cov.kind === 'refuse' && cov.reason).toContain('族并');
   });

@@ -2,18 +2,29 @@
 // 域外一律 refuse（失败方向保守——refuse 在上层落 unknown，永不静默判绿）。
 //
 // 域约定（语义 pin）：ℕ = Int 且 ≥1（题库区间列 [0,1/n] 隐含 n 从 1 起）；ℤ 同；ℚ/ℝ → Real。
-// 本任务（Task 4）不处理指标区间：defs 字段留空，subset / in(x, 指标名) 统一抛
-// 「待 Task 5」refuse——Task 5 实装后删除对应分支。
+// 指标区间代数（Task 5）：context 里 eq(指标名, interval) 定义原子经 extractIntervalDefs 提取为
+// defs（不再断言）；subset(Iₐ,I_b) / in(x,Iₐ) 按各自端点开闭展开为端点比较；比较原子两侧的
+// `/` 若分母为域正项则交叉相乘消去（例 2 的 1/(n+1) ≤ 1/n 由此化为线性 Int 算术 n ≤ n+1，
+// 真 Z3 才能确定性判绿）。消不动的保留 `/`（/0=0 约定下可能 unknown——失败方向保守）。
 import type { Sort, Stmt, Term } from '../types';
-import { num } from '../statement';
+import { num, vr } from '../statement';
 import { conjuncts } from '../matcher';
 
 // —— 公共接口 ——
 
 export type IntervalClo = 'open' | 'closed' | 'leftOpen' | 'rightOpen';
 
-/** 指标区间定义（Task 5 的 extractIntervalDefs 产出；本任务允许空数组、不消费） */
-export interface IntervalDef { base: string; indexName: string; lo: Term; hi: Term; clo: IntervalClo }
+/** 指标区间定义（extractIntervalDefs 从 context 的 eq(指标名, interval) 原子产出，调用方也可直接注入） */
+export interface IntervalDef {
+  base: string;
+  /** 下标记号：'ₙ'（Unicode）或 '_n'（ASCII）；ₖ/_k 同作占位 */
+  indexName: string;
+  lo: Term;
+  hi: Term;
+  clo: IntervalClo;
+  /** 同基名重复定义时后覆盖前（附注字段；现库每基名至多一个 def） */
+  note?: string;
+}
 
 export interface TranslateInput {
   sortEnv: Record<string, Sort>;
@@ -59,6 +70,90 @@ export function classifySorts(sortEnv: Record<string, Sort>): { realVars: string
   return { realVars, intVars };
 }
 
+// —— 指标区间 defs 提取（Task 5） ——
+
+type IntervalTerm = Extract<Term, { kind: 'interval' }>;
+
+/** 指标下标记法（按序尝试，先长后短）：ₙ/ₖ 与 _n/_k 为占位，₊₁ / +1 为 +1 偏移 */
+const IDX_SUFFIX: ReadonlyArray<{ re: RegExp; offset: '+1' | null }> = [
+  { re: /^(.+)[ₙₖ]₊₁$/, offset: '+1' },
+  { re: /^(.+)_\{[nk]\+1\}$/, offset: '+1' },
+  { re: /^(.+)[ₙₖ]$/, offset: null },
+  { re: /^(.+?)_[nk]$/, offset: null },
+];
+
+/** 名字 → { base, offset }；不匹配指标记法（含 I₁ 等具体下标）→ null */
+function splitIndexed(name: string): { base: string; offset: '+1' | null } | null {
+  for (const { re, offset } of IDX_SUFFIX) {
+    const m = re.exec(name);
+    if (m !== null) return { base: m[1]!, offset };
+  }
+  return null;
+}
+
+/** def 的指标变元名（lo/hi 项里被量词绑定的自由变元）：'ₙ'→'n'、'_n'→'n'、'ₖ'→'k'、'_k'→'k' */
+function indexVarOf(indexName: string): string {
+  if (indexName.startsWith('_')) return indexName.slice(1);
+  return indexName === 'ₖ' ? 'k' : 'n';
+}
+
+/** eq 原子是否为指标区间定义原子：lhs 是指标名 var（Iₙ/_n 形，无偏移）、rhs 是 interval 项 */
+function intervalDefAtom(s: Stmt): { base: string; indexName: string; rhs: IntervalTerm } | null {
+  if (!(s.kind === 'atom' && s.pred === 'eq')) return null;
+  const l = s.args[0];
+  const r = s.args[1];
+  if (l === undefined || r === undefined || l.kind !== 'var' || r.kind !== 'interval') return null;
+  const split = splitIndexed(l.name);
+  // 定义点只收无偏移下标（eq(Iₙ₊₁, …) 不是定义原子——偏移无从在端点项中表达 → 留给 eq 翻译 refuse）
+  if (split === null || split.offset !== null) return null;
+  return { base: split.base, indexName: l.name.slice(split.base.length), rhs: r };
+}
+
+/** 深访语句树里的全部原子（and/or/implies/not/量词体逐层下探） */
+function walkAtoms(s: Stmt, f: (a: Stmt) => void): void {
+  switch (s.kind) {
+    case 'atom': f(s); return;
+    case 'and': case 'or': s.parts.forEach((p) => walkAtoms(p, f)); return;
+    case 'implies': walkAtoms(s.antecedent, f); walkAtoms(s.consequent, f); return;
+    case 'not': walkAtoms(s.inner, f); return;
+    case 'forall': case 'exists': walkAtoms(s.body, f); return;
+  }
+}
+
+/** 剔除已被 defs 消费的 eq(指标名, interval) 定义原子（仅沿顶层 and 合取结构下探）；全空 → null */
+function stripIntervalDefs(s: Stmt): Stmt | null {
+  if (intervalDefAtom(s) !== null) return null;
+  if (s.kind === 'and') {
+    const parts = s.parts.map(stripIntervalDefs).filter((p): p is Stmt => p !== null);
+    if (parts.length === 0) return null;
+    return parts.length === 1 ? parts[0]! : { kind: 'and', parts };
+  }
+  return s;
+}
+
+/** 扫描 context 语句树提取指标区间定义（eq(指标名, interval)）；同基名后者覆盖前者并附注 */
+export function extractIntervalDefs(context: Stmt[]): IntervalDef[] {
+  const order: string[] = [];
+  const byBase = new Map<string, IntervalDef>();
+  for (const s of context) {
+    walkAtoms(s, (a) => {
+      const d = intervalDefAtom(a);
+      if (d === null) return;
+      const prev = byBase.get(d.base);
+      byBase.set(d.base, {
+        base: d.base,
+        indexName: d.indexName,
+        lo: d.rhs.lo,
+        hi: d.rhs.hi,
+        clo: d.rhs.clo ?? 'closed',
+        ...(prev !== undefined ? { note: '同基名重复定义：后者覆盖前者' } : {}),
+      });
+      if (prev === undefined) order.push(d.base);
+    });
+  }
+  return order.map((b) => byBase.get(b)!);
+}
+
 // —— 翻译器状态 ——
 
 interface TrState {
@@ -72,6 +167,10 @@ interface TrState {
   originSort: Map<string, Sort>;
   /** 已产出 declare-const 的变量 → 域（跨域遮蔽 → refuse） */
   declared: Map<string, 'Int' | 'Real'>;
+  /** 指标区间 defs（基名 → def；同基名后者覆盖） */
+  defs: Map<string, IntervalDef>;
+  /** 当前打开的量词绑定名栈（指标区间端点算术取栈顶为指标 SMT 名） */
+  quantStack: string[];
   declarations: string[];
   assertions: string[];
 }
@@ -158,7 +257,7 @@ const TERM_KIND_DESC: Record<string, string> = {
   apply: '函数应用项（FUNCS：lim/sup/inf/… 超越域）',
   rangeOf: 'rangeOf 项（∑/∏ 域）',
   setComp: '集合概括项',
-  interval: '区间项（指标区间由 Task 5 接管）',
+  interval: '区间项（区间仅在 eq 定义 / in / subset 中消费，不可作算术项）',
 };
 
 /** 项 → SMT 片段 */
@@ -222,6 +321,200 @@ function trTerm(st: TrState, t: Term): string {
   }
 }
 
+// —— 指标区间端点解析（Task 5） ——
+
+const loClosed = (clo: IntervalClo): boolean => clo === 'closed' || clo === 'rightOpen';
+const hiClosed = (clo: IntervalClo): boolean => clo === 'closed' || clo === 'leftOpen';
+
+/** 用法名 → def（基名匹配即可，ₖ 与 ₙ 同作指标占位）；记法不支持 / 无此基名 → null */
+function matchIndexed(st: TrState, name: string): IntervalDef | null {
+  const split = splitIndexed(name);
+  if (split === null) return null;
+  return st.defs.get(split.base) ?? null;
+}
+
+/** 把 def 项里的指标变元替换为指标项（当前量词绑定名 / (+ 绑定名 1)）；setComp 深处不代换 */
+function subIndex(t: Term, idxVar: string, idxTerm: Term): Term {
+  switch (t.kind) {
+    case 'var': return t.name === idxVar ? idxTerm : t;
+    case 'num': case 'const': return t;
+    case 'abs': return { kind: 'abs', inner: subIndex(t.inner, idxVar, idxTerm) };
+    case 'binop': return { kind: 'binop', op: t.op, left: subIndex(t.left, idxVar, idxTerm), right: subIndex(t.right, idxVar, idxTerm) };
+    case 'rangeOf': return { kind: 'rangeOf', seq: subIndex(t.seq, idxVar, idxTerm) };
+    case 'interval': return { kind: 'interval', lo: subIndex(t.lo, idxVar, idxTerm), hi: subIndex(t.hi, idxVar, idxTerm), ...(t.clo !== undefined ? { clo: t.clo } : {}) };
+    case 'pow': return { kind: 'pow', base: subIndex(t.base, idxVar, idxTerm), exp: subIndex(t.exp, idxVar, idxTerm) };
+    case 'apply': return { kind: 'apply', f: subIndex(t.f, idxVar, idxTerm), arg: subIndex(t.arg, idxVar, idxTerm) };
+    case 'setComp': return t;
+  }
+}
+
+/** 当前指标项：用量词栈顶绑定名（指标区间用法必须位于量词体内，否则保守 refuse） */
+function currentIndexTerm(st: TrState, offset: '+1' | null): Term {
+  const v = st.quantStack[st.quantStack.length - 1];
+  if (v === undefined) throw new TranslateRefuse('指标区间用法缺少量词指标：subset/in 须在绑定指标变量的 ∀/∃ 体内');
+  const base = vr(v, 'Int');
+  return offset === null ? base : { kind: 'binop', op: 'plus', left: base, right: num('1') };
+}
+
+/** resolveBounds：用法名 + def → 端点项（指标已按当前量词代换，Iₙ₊₁ → 端点含 (+ n 1)）与 clo */
+function resolveBounds(st: TrState, usage: string, def: IntervalDef): { lo: Term; hi: Term; clo: IntervalClo } {
+  const split = splitIndexed(usage);
+  if (split === null) throw new TranslateRefuse(`指标区间名记法不支持：${usage}（支持 Iₙ / Iₙ₊₁ / I_n / I_{n+1}）`);
+  const idxTerm = currentIndexTerm(st, split.offset);
+  const idxVar = indexVarOf(def.indexName);
+  return { lo: subIndex(def.lo, idxVar, idxTerm), hi: subIndex(def.hi, idxVar, idxTerm), clo: def.clo };
+}
+
+// —— 域内除法消解（Task 5） ——
+// 比较原子（lt/le/gt/ge）两侧 `/` 的分母若为「域正项」（Int 域变量恒 ≥1、正数字面量、
+// (+ 域变量 字面量)、全正系数的线性组合），两边同乘该分母即可消去（正分母同向乘，不等号
+// 方向不变）。eq/ne 不消（等式两边乘会引入增根——保守）。消不动的（分母非域正项、pow 底数
+// 含除法、消解后会造 Int×变量混合积）保留 `/`——/0=0 约定下可能 unknown，永不静默判绿。
+
+/** 项是否为「域正项」（结构可证 > 0；不 provable → false 保守） */
+function isDomPosTerm(st: TrState, t: Term): boolean {
+  switch (t.kind) {
+    case 'num': return Number(t.value) > 0;
+    case 'var': return st.intVars.has(t.name);   // Int 域变量按声明不变式恒 ≥1
+    case 'binop':
+      if (t.op === 'plus') return isDomPosTerm(st, t.left) && isDomPosTerm(st, t.right);
+      if (t.op === 'times') {
+        const lPos = t.left.kind === 'num' && Number(t.left.value) > 0;
+        const rPos = t.right.kind === 'num' && Number(t.right.value) > 0;
+        return (lPos && isDomPosTerm(st, t.right)) || (rPos && isDomPosTerm(st, t.left));
+      }
+      return false;
+    default: return false;
+  }
+}
+
+/** 收集项内全部 `/` 的分母项（含嵌套） */
+function divSites(t: Term, acc: Term[]): void {
+  switch (t.kind) {
+    case 'binop':
+      if (t.op === 'div') acc.push(t.right);
+      divSites(t.left, acc);
+      divSites(t.right, acc);
+      return;
+    case 'abs': divSites(t.inner, acc); return;
+    case 'pow': divSites(t.base, acc); divSites(t.exp, acc); return;
+    case 'rangeOf': divSites(t.seq, acc); return;
+    case 'interval': divSites(t.lo, acc); divSites(t.hi, acc); return;
+    default: return;   // var/num/const/apply/setComp
+  }
+}
+
+function divSitesOf(t: Term): Term[] {
+  const acc: Term[] = [];
+  divSites(t, acc);
+  return acc;
+}
+
+/** 项结构相等（分母匹配用；仅覆盖算术项形，其余形返回 false 保守） */
+function termEqual(a: Term, b: Term): boolean {
+  if (a.kind !== b.kind) return false;
+  switch (a.kind) {
+    case 'var': return a.name === (b as typeof a).name;
+    case 'num': return a.value === (b as typeof a).value;
+    case 'const': return a.name === (b as typeof a).name;
+    case 'binop': {
+      const bb = b as typeof a;
+      return a.op === bb.op && termEqual(a.left, bb.left) && termEqual(a.right, bb.right);
+    }
+    case 'abs': return termEqual(a.inner, (b as typeof a).inner);
+    case 'pow': {
+      const bb = b as typeof a;
+      return termEqual(a.base, bb.base) && termEqual(a.exp, bb.exp);
+    }
+    default: return false;
+  }
+}
+
+/** 乘法构造 + 平凡化（×0 → 原字面量 0、×1 → 另一侧；不重排因子序） */
+function mulSimp(a: Term, b: Term): Term {
+  if (a.kind === 'num' && Number(a.value) === 0) return a;
+  if (b.kind === 'num' && Number(b.value) === 0) return b;
+  if (a.kind === 'num' && Number(a.value) === 1) return b;
+  if (b.kind === 'num' && Number(b.value) === 1) return a;
+  return { kind: 'binop', op: 'times', left: a, right: b };
+}
+
+/** t·d 且把 t 内分母恰为 d 的除法站点消去；pow 底数含该除法 → null（(a^e)·d 消不入底数） */
+function mulByClear(st: TrState, t: Term, d: Term): Term | null {
+  if (t.kind === 'binop' && t.op === 'div') {
+    if (termEqual(t.right, d)) return t.left;   // (a/d)·d → a（a 内残余除法站点留待后续/保留）
+    const inner = mulByClear(st, t.left, d);
+    return inner === null ? null : { kind: 'binop', op: 'div', left: inner, right: t.right };   // (a/e)·d → (a·d)/e
+  }
+  if (t.kind === 'binop' && t.op === 'times') {
+    // d 只乘一次：乘在含除法站点的那一侧（两侧都无站点 → 整体乘 d）
+    if (divSitesOf(t.left).some((x) => termEqual(x, d))) {
+      const li = mulByClear(st, t.left, d);
+      return li === null ? null : mulSimp(li, t.right);
+    }
+    if (divSitesOf(t.right).some((x) => termEqual(x, d))) {
+      const ri = mulByClear(st, t.right, d);
+      return ri === null ? null : mulSimp(t.left, ri);
+    }
+    return mulSimp(t, d);
+  }
+  if (t.kind === 'binop' && (t.op === 'plus' || t.op === 'minus')) {
+    const l = mulByClear(st, t.left, d);
+    if (l === null) return null;
+    const r = mulByClear(st, t.right, d);
+    return r === null ? null : { kind: 'binop', op: t.op, left: l, right: r };
+  }
+  if (t.kind === 'abs') {
+    const inner = mulByClear(st, t.inner, d);
+    return inner === null ? null : { kind: 'abs', inner };
+  }
+  if (t.kind === 'pow') {
+    if (divSitesOf(t.base).some((x) => termEqual(x, d))) return null;
+    return mulSimp(t, d);
+  }
+  return mulSimp(t, d);   // var/num/const
+}
+
+/** trTerm 的 * 线性检查镜像：项里是否出现 Int×变量混合积（消解结果若触发则放弃消解） */
+function tripsIntNonlinear(st: TrState, t: Term): boolean {
+  if (t.kind === 'binop' && t.op === 'times') {
+    if (mentionsAnyVar(t.left) && mentionsAnyVar(t.right)
+      && (mentionsIntVar(st, t.left) || mentionsIntVar(st, t.right))) return true;
+    return tripsIntNonlinear(st, t.left) || tripsIntNonlinear(st, t.right);
+  }
+  if (t.kind === 'binop') return tripsIntNonlinear(st, t.left) || tripsIntNonlinear(st, t.right);
+  if (t.kind === 'abs') return tripsIntNonlinear(st, t.inner);
+  if (t.kind === 'pow') return tripsIntNonlinear(st, t.base) || tripsIntNonlinear(st, t.exp);
+  return false;
+}
+
+/** lt/le/gt/ge 两侧同乘全部域正分母（迭代至站点消尽/不可消）；消不动或会造非法乘积 → 原样 */
+function clearDivAtom(st: TrState, l: Term, r: Term): { l: Term; r: Term } {
+  const dens: Term[] = [];
+  for (const t of [l, r]) {
+    for (const d of divSitesOf(t)) {
+      if (isDomPosTerm(st, d) && !dens.some((x) => termEqual(x, d))) dens.push(d);
+    }
+  }
+  if (dens.length === 0 || dens.length > 8) return { l, r };
+  let cl: Term | null = l;
+  let cr: Term | null = r;
+  for (const d of dens) {
+    cl = cl === null ? null : mulByClear(st, cl, d);
+    cr = cr === null ? null : mulByClear(st, cr, d);
+    if (cl === null || cr === null) return { l, r };
+  }
+  if (cl === null || cr === null) return { l, r };
+  if (tripsIntNonlinear(st, cl) || tripsIntNonlinear(st, cr)) return { l, r };
+  return { l: cl, r: cr };
+}
+
+/** 比较项构造：先域内除法消解再翻 SMT（subset/in 端点与普通比较原子共用） */
+function clearCmp(st: TrState, rel: 'lt' | 'le', l: Term, r: Term): string {
+  const c = clearDivAtom(st, l, r);
+  return `(${REL_OP[rel]} ${trTerm(st, c.l)} ${trTerm(st, c.r)})`;
+}
+
 // —— 原子翻译 ——
 
 function trAtom(st: TrState, pred: string, args: Term[]): string {
@@ -229,7 +522,9 @@ function trAtom(st: TrState, pred: string, args: Term[]): string {
     const l = args[0];
     const r = args[1];
     if (l === undefined || r === undefined) throw new TranslateRefuse(`超出判定域：${pred} 实参数不对`);
-    return `(${REL_OP[pred]} ${trTerm(st, l)} ${trTerm(st, r)})`;
+    // 域内除法消解：正分母交叉相乘（gt/ge 先按 pred 直译再消，方向由 REL_OP 承担）
+    const c = clearDivAtom(st, l, r);
+    return `(${REL_OP[pred]} ${trTerm(st, c.l)} ${trTerm(st, c.r)})`;
   }
   if (pred === 'eq') {
     const l = args[0];
@@ -250,8 +545,16 @@ function trAtom(st: TrState, pred: string, args: Term[]): string {
     // 内建数集解析为 var('ℕ', RSet) 形（parse/audit 同约定）
     const setName = S.kind === 'var' && S.name in BUILTIN_SETS ? S.name : null;
     if (setName === null) {
-      // in(x, 指标区间名)——Task 5 接管后删除该抛出
-      throw new TranslateRefuse('区间成员待 Task 5');
+      // 指标区间成员（Task 5）：两端点按各自 clo 夹 x
+      if (S.kind !== 'var') throw new TranslateRefuse('超出判定域：in 第二实参须为数集/区间名');
+      const def = matchIndexed(st, S.name);
+      if (def === null) {
+        throw new TranslateRefuse(`超出判定域：in(·, ${S.name}) 既非内建数集也非已定义指标区间`);
+      }
+      const b = resolveBounds(st, S.name, def);
+      const lo = clearCmp(st, loClosed(b.clo) ? 'le' : 'lt', b.lo, l);
+      const hi = clearCmp(st, hiClosed(b.clo) ? 'le' : 'lt', l, b.hi);
+      return `(and ${lo} ${hi})`;
     }
     if (setName === 'ℝ') return 'true';   // 域即 Real，恒真
     if (l.kind === 'var' && st.intVars.has(l.name)) return 'true';   // Int 域变量：ℕ=ℤ=Int≥1、Int⊂ℚ⊂ℝ，域已承担
@@ -263,8 +566,23 @@ function trAtom(st: TrState, pred: string, args: Term[]): string {
     throw new TranslateRefuse(`${setName} 成员约束超出 Real 域：in(·, ${setName}) 不可在 Real 域判定`);
   }
   if (pred === 'subset') {
-    // 指标区间包含——Task 5 接管后删除该抛出
-    throw new TranslateRefuse('区间代数待 Task 5：subset');
+    // 指标区间包含（Task 5）：A ⊆ B ⇔ loB ≤ loA ∧ hiA ≤ hiB，
+    // A 闭端碰 B 开端 → 该端严格 <（闭端点落入开端须真属于）。
+    const A = args[0];
+    const B = args[1];
+    if (A === undefined || B === undefined || A.kind !== 'var' || B.kind !== 'var') {
+      throw new TranslateRefuse('超出判定域：subset 实参须为指标区间名（Iₙ 形 var）');
+    }
+    const defA = matchIndexed(st, A.name);
+    const defB = matchIndexed(st, B.name);
+    if (defA === null || defB === null) {
+      throw new TranslateRefuse(`指标区间未定义：${defA === null ? A.name : B.name}（基名无 defs 提取，或下标形不支持）`);
+    }
+    const bA = resolveBounds(st, A.name, defA);
+    const bB = resolveBounds(st, B.name, defB);
+    const lo = clearCmp(st, loClosed(bA.clo) && !loClosed(bB.clo) ? 'lt' : 'le', bB.lo, bA.lo);
+    const hi = clearCmp(st, hiClosed(bA.clo) && !hiClosed(bB.clo) ? 'lt' : 'le', bA.hi, bB.hi);
+    return `(and ${lo} ${hi})`;
   }
   if (pred === 'covered' || pred === 'coveredAll') {
     throw new TranslateRefuse(`族并语法未支持：${pred}`);
@@ -336,7 +654,14 @@ function trQuant(st: TrState, s: { kind: 'forall' | 'exists'; var: string; sort:
   // 守卫已由域声明承担：ℕ/ℤ 守卫（域=Int≥1）与 ℝ 守卫（域=Real）直接丢弃不再翻译；
   // ℚ 守卫不丢（Real 域上并非恒真）——留在体内由 in 原子规则判定（Rat 变量 true、否则 refuse）
   const dropGuard = guard !== null && (guard.setName === 'ℝ' || guardSet?.smt === 'Int');
-  const inner = dropGuard ? (guard!.rest === null ? 'true' : trStmt(st, guard!.rest)) : trStmt(st, s.body);
+  // 指标区间端点算术取栈顶为当前指标 SMT 名（内层量词遮蔽外层）
+  st.quantStack.push(s.var);
+  let inner: string;
+  try {
+    inner = dropGuard ? (guard!.rest === null ? 'true' : trStmt(st, guard!.rest)) : trStmt(st, s.body);
+  } finally {
+    st.quantStack.pop();
+  }
   // Int 域下限随量词内联：binder 遮蔽全局声明时 (>= v 1) 仍精确成立（词法上不依赖全局断言）
   const wrapped = dom === 'Int'
     ? (s.kind === 'forall' ? `(=> (>= ${s.var} 1) ${inner})` : `(and (>= ${s.var} 1) ${inner})`)
@@ -353,15 +678,23 @@ function buildScript(input: TranslateInput): { declarations: string[]; assertion
     intVars: new Set(),
     originSort: new Map(),
     declared: new Map(),
+    defs: new Map(),
+    quantStack: [],
     declarations: [],
     assertions: [],
   };
+  // 0. 指标区间 defs：调用方注入 + context 提取（同基名后者覆盖前者）
+  for (const d of [...input.defs, ...extractIntervalDefs(input.context)]) st.defs.set(d.base, d);
   // 1. 域声明：sortEnv 变量经 classifySorts 装桶（单一分类出处，Int → (>= v 1)，见 declareVar 注）
   const { realVars, intVars } = classifySorts(input.sortEnv);
   for (const v of intVars) declareVar(st, v, 'Int', input.sortEnv[v]!);
   for (const v of realVars) declareVar(st, v, 'Real', input.sortEnv[v]!);
-  // 2. 断言：context、premises 逐条；conclusion 存在 → ¬结论（蕴含检查化为前提∧¬结论的不可满足）
-  for (const s of input.context) st.assertions.push(`(assert ${trStmt(st, s)})`);
+  // 2. 断言：context（eq(指标名, interval) 定义原子已被 defs 消费，不再断言——区间项超出判定域）、
+  //    premises 逐条；conclusion 存在 → ¬结论（蕴含检查化为前提∧¬结论的不可满足）
+  for (const s of input.context) {
+    const stripped = stripIntervalDefs(s);
+    if (stripped !== null) st.assertions.push(`(assert ${trStmt(st, stripped)})`);
+  }
   for (const s of input.premises) st.assertions.push(`(assert ${trStmt(st, s)})`);
   if (input.conclusion !== undefined) st.assertions.push(`(assert (not ${trStmt(st, input.conclusion)}))`);
   return { declarations: st.declarations, assertions: st.assertions };
