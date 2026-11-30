@@ -116,6 +116,25 @@ describe('判断语句审计（第三轮裁决 #2）', () => {
   });
 });
 
+// §7.5 部分判定（CAD 计划）：结论为合取时按支独立问 (context ∧ p) ⟹ 支。
+describe('§7.5 部分判定（CAD 计划）', () => {
+  it('两支中一支 CAD holds 一支 unknown → 通过、染色、加 unverified-link 角标', () => {
+    const st = mk({ F: { text: 'x>2', color: 'green' }, Q1: { text: 'x>3', color: 'gray' }, Q2: { text: 'lim(x)=1', color: 'gray' }, Q: { text: 'x>3 ∩ lim(x)=1', color: 'gray' } });
+    // 键协议 v2：ctx([F(x>2)]) ‖ ps([F(x>2)]) ⟹ 支(x>3)；另一支 lim(x)=1 查表缺失 → unknown
+    const key1 = `${stmtKey(P('x>2'))} ‖ ${stmtKey(P('x>2'))} ⟹ ${stmtKey(P('x>3'))}`;
+    const au = tableAuditor({ [key1]: 'holds' });
+    const r = judge(st, au, ['F'], 'Q');
+    expect(r.ok).toBe(true);
+    expect(r.state!.props['Q']!.color).toBe('green');
+    expect(r.state!.props['Q']!.badge).toBe('unverified-link');
+  });
+  it('单支 unknown → 整条拒绝（行为不变，回归钉）', () => {
+    const st = mk({ F: { text: 'x>2', color: 'green' }, Q: { text: 'lim(x)=1', color: 'gray' } });
+    const r = judge(st, stubAuditor, ['F'], 'Q');
+    expect(r.feedback[0]!.code).toBe('E5_NOT_AUDITABLE');
+  });
+});
+
 // 终审 I3：in(_, 内建数集) 守卫收窄后的健全性——ℕ 限定的全称不得实例化到 ℝ 排序候选。
 // 独立 describe + 独立 env（m 为 'Real'）：与模块 ENV（m:'Nat'）的正例语义有意相对。
 describe('I3 守卫收窄健全性（终审修复波）', () => {

@@ -2,10 +2,11 @@
 import type { Feedback, ErrorCode } from '../feedback';
 import { fb } from '../feedback';
 import { v2Msg } from './messages';
-import type { LedgerState, PropColor } from './types';
+import type { LedgerState, PropColor, PropBadge } from './types';
 import { assertedForm } from './types';
 import { recordEdge, setColor, activateVar, envOfState } from './ledger';
 import { establishedFacts, matchEstablished, negationPair, supLeastMatch, canonQuant, type EstablishedFact } from './audit';
+import { conjuncts } from '../matcher';
 import type { CexDetail, SemanticAuditor } from './auditor';
 
 const COLOR_RANK: Record<PropColor, number> = { gray: 0, yellow: 1, green: 2, blue: 3 };
@@ -47,12 +48,55 @@ export function judge(
   const facts: EstablishedFact[] = [...ctxFacts, ...premises.map((id, i) => ({ propId: id, stmt: canonQuant(pForms[i]!) }))];
   const target = canonQuant(assertedForm(st.props[conclusion]!));
   const structMatch = matchEstablished(target, facts, st) ?? supLeastMatch(target, facts);
+  const ctxStmts = ctxFacts.map((f) => f.stmt);
+  const targetParts = conjuncts(target);
+  // §7.5 部分判定（CAD 计划）：结构未命中且结论可拆多个合取支 → 每支独立问 (context ∧ p) ⟹ 支。
+  // 染色精确规则（本分支落地）：
+  //  - 任一支 fails → 拒绝（E5_AUDIT_FAILED），反例取该支的；
+  //  - 全部支 unknown → 拒绝（E5_NOT_AUDITABLE）——与单支整条 unknown 的行为一致；
+  //  - 混合 holds/unknown（或全 holds）→ 通过（边记录、正常染色）：
+  //    · 前提全非灰 → 按 p 侧优先级染色（与现行为一致）；存在 unknown 支 → 加 `unverified-link`
+  //      角标（升绿时带上；结论已绿不再升级时保留原绿加角标），全部支 holds → 不加角标；
+  //    · 前提含灰支 → 边记录、不染色、不加角标（与单支「含灰支不染色」一致）；
+  //  - 单支（无 ∧）不走此分支 → 走下方原三层路由，行为与现版本完全一致（回归保障）。
+  if (structMatch === null && targetParts.length > 1) {
+    const verdicts = targetParts.map((part) => ({
+      part, r: auditor.implies(envOfState(st), ctxStmts, pForms, part),
+    }));
+    const failed = verdicts.find((v) => v.r.verdict === 'fails');
+    if (failed !== undefined) {
+      const cexF = failed.r.counterexample;
+      const cexStr = cexF === undefined ? '' : `，例如取 {${Object.entries(cexF.assignments).map(([k, v]) => `${k}=${v}`).join(', ')}} 时前真后假`;
+      return err('E5_AUDIT_FAILED', { cex: cexStr, premises: premises.join(')∩('), conclusion });
+    }
+    if (verdicts.every((v) => v.r.verdict === 'unknown')) return err('E5_NOT_AUDITABLE', {});
+    // 通过：边入账（§7.5：边记录、正常染色；unknown 支以角标记为未验证环节）
+    let out = recordEdge(st, { premises, conclusion });
+    const colors = premises.map((id) => st.props[id]!.color);
+    const hasGray = colors.includes('gray');
+    if (!hasGray) {
+      const best = colors.reduce((a, b) => (COLOR_RANK[b!] > COLOR_RANK[a!] ? b : a), 'gray' as PropColor);
+      const cur = st.props[conclusion]!.color;
+      const badge: PropBadge = verdicts.some((v) => v.r.verdict === 'unknown') ? 'unverified-link' : null;
+      if (COLOR_RANK[best] > COLOR_RANK[cur]) out = setColor(out, conclusion, best, badge);
+      else if (badge !== null && COLOR_RANK[cur] >= COLOR_RANK.green) out = setColor(out, conclusion, cur, badge);
+    }
+    // 承载命题变非灰时激活其 * 新变量（spec §3.2 变量表规则）——与下方单支路由同款处理
+    if (out.props[conclusion]!.color !== 'gray') {
+      for (const prm of out.props[conclusion]!.params) {
+        const ve = out.vars[prm.name];
+        if (prm.kind === 'new' && ve !== undefined && !ve.active) out = activateVar(out, prm.name, conclusion);
+      }
+    }
+    const feedback = [fb.ok('OK_STEP', `推导成立（部分支由 CAD 验证）：(${premises.join(')∩(')})⟹(${conclusion})。`)];
+    return { state: out, feedback, ok: true, usedPropIds: [...premises] };
+  }
   let verdict: 'structural' | 'cad-holds' | 'cad-fails' | 'unknown';
   let cex: CexDetail | undefined;
   if (structMatch !== null) verdict = 'structural';
   else {
     // 终审 I4：CAD 蕴含以「上下文 ∧ 前提 ⟹ 结论」送审；context = establishedFacts 全体（含与 premises 相同的命题）
-    const ctxStmts = ctxFacts.map((f) => f.stmt);
+    // 单支（无 ∧）：整条询问——行为与 §7.5 之前完全一致
     const r = auditor.implies(envOfState(st), ctxStmts, pForms, target);
     if (r.verdict === 'holds') verdict = 'cad-holds';
     else if (r.verdict === 'fails') { verdict = 'cad-fails'; cex = r.counterexample; }
