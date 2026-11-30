@@ -75,9 +75,16 @@ export function judge(
     const colors = premises.map((id) => st.props[id]!.color);
     const hasGray = colors.includes('gray');
     if (!hasGray) {
-      const best = colors.reduce((a, b) => (COLOR_RANK[b!] > COLOR_RANK[a!] ? b : a), 'gray' as PropColor);
+      const pBest = colors.reduce((a, b) => (COLOR_RANK[b!] > COLOR_RANK[a!] ? b : a), 'gray' as PropColor);
       const cur = st.props[conclusion]!.color;
-      const badge: PropBadge = verdicts.some((v) => v.r.verdict === 'unknown') ? 'unverified-link' : null;
+      const someUnknown = verdicts.some((v) => v.r.verdict === 'unknown');
+      // §7.5（spec §10 例 2 步骤 3 同款）：全部支 holds 且原黄/灰的结论升绿 + `cad-verified`
+      // 角标——前提色只作下限，CAD 验证本身把黄/灰抬到绿（黄前提 Iₙ.init 经 Z3 判 N 绿）。
+      // 有 unknown 支时 `unverified-link` 优先（角标语义：链上存在未验证环节）。
+      const best: PropColor = !someUnknown && COLOR_RANK[pBest] < COLOR_RANK.green ? 'green' : pBest;
+      const badge: PropBadge = someUnknown
+        ? 'unverified-link'
+        : best === 'green' && COLOR_RANK[cur] <= COLOR_RANK.yellow ? 'cad-verified' : null;
       if (COLOR_RANK[best] > COLOR_RANK[cur]) out = setColor(out, conclusion, best, badge);
       else if (badge !== null && COLOR_RANK[cur] >= COLOR_RANK.green) out = setColor(out, conclusion, cur, badge);
     }
@@ -114,9 +121,16 @@ export function judge(
   const used = [...premises];
   if (structMatch !== null && !used.includes(structMatch.propId)) used.push(structMatch.propId);
   if (!hasGray) {
-    const best = colors.reduce((a, b) => (COLOR_RANK[b!] > COLOR_RANK[a!] ? b : a), 'gray' as PropColor);
+    const pBest = colors.reduce((a, b) => (COLOR_RANK[b!] > COLOR_RANK[a!] ? b : a), 'gray' as PropColor);
     const cur = st.props[conclusion]!.color;
-    if (COLOR_RANK[best] > COLOR_RANK[cur]) out = setColor(out, conclusion, best);
+    // §7.5 单支同款（spec §10 例 2 步骤 3「N 绿 + CAD已验证」）：CAD 判定成立（cad-holds）且
+    // 原黄/灰 → 升绿 + `cad-verified` 角标；结构通道（structural）染色与现行为一致；
+    // 前提蓝（优先级高于绿）时不升绿也不加角标（升绿才带 CAD 角标，蓝由前提承载）。
+    const cadVerified = verdict === 'cad-holds';
+    const best: PropColor = cadVerified && COLOR_RANK[pBest] < COLOR_RANK.green ? 'green' : pBest;
+    const badge: PropBadge =
+      cadVerified && best === 'green' && COLOR_RANK[cur] <= COLOR_RANK.yellow ? 'cad-verified' : null;
+    if (COLOR_RANK[best] > COLOR_RANK[cur]) out = setColor(out, conclusion, best, badge);
   }
   // 承载命题变非灰时激活其 * 新变量（spec §3.2 变量表规则；§10 步骤 9「M1 蓝，m 激活」）——
   // 与 refute.ts 对反设命题的同款处理一致；已激活的变量不重绑 activatedBy（规则 8 见证归属不变）

@@ -688,19 +688,24 @@ function buildScript(input: TranslateInput): { declarations: string[]; assertion
     declarations: [],
     assertions: [],
   };
-  // 0. 指标区间 defs：调用方注入 + context 提取（同基名后者覆盖前者）
-  for (const d of [...input.defs, ...extractIntervalDefs(input.context)]) st.defs.set(d.base, d);
+  // 0. 指标区间 defs：调用方注入 + context/premises 提取（同基名后者覆盖前者）——
+  //    premises 侧提取与 satisfiable 的取 defs 口径一致（灰前提的定义原子同样可承载 defs）
+  for (const d of [...input.defs, ...extractIntervalDefs(input.context), ...extractIntervalDefs(input.premises)]) {
+    st.defs.set(d.base, d);
+  }
   // 1. 域声明：sortEnv 变量经 classifySorts 装桶（单一分类出处，Int → (>= v 1)，见 declareVar 注）
   const { realVars, intVars } = classifySorts(input.sortEnv);
   for (const v of intVars) declareVar(st, v, 'Int', input.sortEnv[v]!);
   for (const v of realVars) declareVar(st, v, 'Real', input.sortEnv[v]!);
-  // 2. 断言：context（eq(指标名, interval) 定义原子已被 defs 消费，不再断言——区间项超出判定域）、
-  //    premises 逐条；conclusion 存在 → ¬结论（蕴含检查化为前提∧¬结论的不可满足）
-  for (const s of input.context) {
+  // 2. 断言：context 与 premises 的 eq(指标名, interval) 定义原子都已被 defs 消费、不再断言
+  //    （区间项超出判定域；Task 8 走查例 2：账级 judge 把构造语句的 Iₙ.init 黄性质同时放
+  //    context 与 premises——premises 侧不同样剥定义原子则整条蕴含查询 refuse → unknown，
+  //    CAD 通道被误伤。defs 提取本就覆盖 premises（satisfiable ② 注），消费协议两侧一致）
+  //    conclusion 存在 → ¬结论（蕴含检查化为前提∧¬结论的不可满足）
+  for (const s of [...input.context, ...input.premises]) {
     const stripped = stripIntervalDefs(s);
     if (stripped !== null) st.assertions.push(`(assert ${trStmt(st, stripped)})`);
   }
-  for (const s of input.premises) st.assertions.push(`(assert ${trStmt(st, s)})`);
   if (input.conclusion !== undefined) st.assertions.push(`(assert (not ${trStmt(st, input.conclusion)}))`);
   return { declarations: st.declarations, assertions: st.assertions };
 }

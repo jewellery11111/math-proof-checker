@@ -44,3 +44,15 @@ sudo systemctl restart proof-practice
 ```bash
 curl -s localhost:8787/api/exercises | head
 ```
+
+## 7. Z3 求解器安装（CAD 通道依赖）
+
+```bash
+sudo apt update && sudo apt install -y z3
+z3 --version   # 验证
+```
+
+- 引擎默认 PATH 发现 `z3`；可用环境变量 `Z3_PATH` 覆盖二进制路径。
+- z3 缺席时系统照常运行：CAD 判定全部落"无法判定"（E5_NOT_AUDITABLE / 注意语句保持黄），永不误判绿。
+- systemd 单元无需改动（z3 为按需子进程）。
+- 本机开发环境（macOS）等价安装：`brew install z3`。
