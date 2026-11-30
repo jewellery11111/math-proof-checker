@@ -18,8 +18,11 @@ export function applyNotice(st: LedgerState, auditor: SemanticAuditor, prop: str
   if (p === undefined) return { state: null, feedback: [fb.error('E5_UNKNOWN_PROP', v2Msg('E5_UNKNOWN_PROP', { id: prop }))], ok: false };
   const target = assertedForm(p);
   const parts = conjuncts(target);
-  // 有效性检查：结论自证形式（空前提 ⟹ c）；env 取账本登记排序（契约 v2——sortEnv 线程）
-  const verdicts = parts.map((c) => auditor.implies(envOfState(st), [], [c], c));
+  // 有效性检查（真有效性，fix round 1）：空前提 ⟹ c——只证 c 逻辑有效（域声明下 ¬c 不可
+  // 满足）。premises 传 [c] 的旧写法让脚本断言 c∧¬c → 恒 unsat → 任何可翻译命题落 notice 即
+  // 绿 + cad-verified、与真假无关（Plan 1 T3 遗留健全性洞，Task 8 验收门审查发现）；
+  // env 取账本登记排序（契约 v2——sortEnv 线程）
+  const verdicts = parts.map((c) => auditor.implies(envOfState(st), [], [], c));
   const raise = (color: PropColor, badge: PropBadge = null): LedgerState =>
     COLOR_RANK[p.color] >= COLOR_RANK[color] ? st : setColor(st, prop, color, badge);
   if (verdicts.every((v) => v.verdict === 'holds')) {
