@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { createZ3Runner } from '../../src/v2/z3-adapter';
+import { createZ3Runner, createZ3RunnerSync } from '../../src/v2/z3-adapter';
 
 let dir: string;
 let echoScript: string;   // 回显固定 sat 输出
@@ -31,5 +31,20 @@ describe('createZ3Runner', () => {
   it('二进制不存在 → Z3UnavailableError', async () => {
     expect(() => createZ3Runner({ command: '/nonexistent/z3-binary' })).not.toThrow();
     await expect(createZ3Runner({ command: '/nonexistent/z3-binary' }).run('x')).rejects.toThrow(/z3|ENOENT/i);
+  }, 10_000);
+});
+
+describe('createZ3RunnerSync（Z3Auditor 同步路径）', () => {
+  it('正常脚本：同步返回收集 stdout，不超时', () => {
+    const r = createZ3RunnerSync({ command: echoScript, timeoutMs: 10_000 }).run('(check-sat)');
+    expect(r.timedOut).toBe(false);
+    expect(r.stdout).toContain('sat');
+  }, 20_000);
+  it('挂起脚本：timeoutMs 到期标 timedOut（孤儿 sleep 持管道也不拖返回——子进程退出即收）', () => {
+    const r = createZ3RunnerSync({ command: hangScript, timeoutMs: 300 }).run('(check-sat)');
+    expect(r.timedOut).toBe(true);
+  }, 10_000);
+  it('二进制不存在 → Z3UnavailableError', () => {
+    expect(() => createZ3RunnerSync({ command: '/nonexistent/z3-binary' }).run('x')).toThrow(/z3|ENOENT/i);
   }, 10_000);
 });
