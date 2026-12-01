@@ -1,8 +1,12 @@
 // API 路由（计划 Task 18）：无状态检查服务 + 学生视图下发
+// v2 路由（计划 Task 3）：命题账本三路由 + LedgerState 形状/白名单校验 + 宿主调用超时兜底
 import type { FastifyInstance } from 'fastify';
-import { createChecker, stmtToZh } from '@proof/core';
-import type { ProofState, Step } from '@proof/core';
+import { createChecker, stmtToZh, initLedger, THEOREM_FNS } from '@proof/core';
+import type { ProofState, Step, LedgerState, LedgerStep } from '@proof/core';
 import { chapterDefs, EXERCISES, getExercise, studentView } from '@proof/curriculum-real';
+import { listV2Exercises, getV2Exercise } from '@proof/curriculum-real';
+import type { CheckerHost } from './checker-host';
+import type { Req } from './checker-child';
 
 const checker = createChecker(chapterDefs);
 
@@ -64,5 +68,187 @@ export function registerRoutes(app: FastifyInstance): void {
       return reply.code(400).send({ error: 'step 非法或句式不属于本题' });
     }
     return checker.check(state, step as Step);
+  });
+}
+
+// ===================== v2：命题账本 API（计划 Task 3） =====================
+
+// T2 审查交接：CheckerHost 无单请求 deadline——子进程僵死（如 Z3 卡死）时 call 永久
+// pending，路由层必须自己兜底超时（默认 15s）。已知限制：超时后在飞请求仍占住宿主
+// 串行队列，彻底解法需宿主侧支持取消，超出本任务范围。
+const DEFAULT_CHECK_TIMEOUT_MS = 15_000;
+
+class CheckerTimeoutError extends Error {}
+
+/** 给无 deadline 的宿主 call 包一层超时（到点 reject CheckerTimeoutError，原 Promise 不取消） */
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new CheckerTimeoutError(`checker ${ms}ms 内未响应`)), ms);
+    p.then(
+      (v) => { clearTimeout(t); resolve(v); },
+      (e) => { clearTimeout(t); reject(e); },
+    );
+  });
+}
+
+function isObj(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null;
+}
+
+function isStrArray(v: unknown): v is string[] {
+  return Array.isArray(v) && v.every((x) => typeof x === 'string');
+}
+
+// v2 封闭枚举（core v2/types.ts）：边界处按集合核对，越界即形状非法
+const SORTS: ReadonlySet<string> = new Set([
+  'Real', 'Nat', 'Seq', 'RSet', 'IntSeq', 'Cover',
+  'RealPos', 'Rat', 'RatPos', 'NatPos', 'Int',
+  'Intv', 'IntvOpen', 'IntvClosed', 'IntvSeq', 'IntvSeqOpen', 'IntvSeqClosed',
+]);
+const PROP_COLORS: ReadonlySet<string> = new Set(['gray', 'yellow', 'blue', 'green']);
+const PROP_BADGES: ReadonlySet<string> = new Set(['unverified-link', 'cad-verified']);
+const PROP_SOURCES: ReadonlySet<string> = new Set([
+  'declared', 'translation', 'refutation', 'judgment', 'theorem', 'notice', 'construct',
+]);
+const PARAM_KINDS: ReadonlySet<string> = new Set(['formal', 'ref', 'bound', 'new']);
+
+/** Stmt/Term 只核对判别字段（kind: string）——深层结构由引擎与审计负责，路由只守边界 */
+function stmtShapeOk(v: unknown): boolean {
+  return isObj(v) && typeof v.kind === 'string';
+}
+
+function branchShapeOk(b: unknown): boolean {
+  if (!isObj(b)) return false;
+  if (!isStrArray(b.propIds) || typeof b.edgeCount !== 'number') return false;
+  if (!isStrArray(b.activated) || !isStrArray(b.newVars)) return false;
+  if (!isObj(b.prevVarState) || !Object.values(b.prevVarState).every((x) => typeof x === 'boolean')) return false;
+  return true;
+}
+
+function cfgShapeOk(c: unknown): boolean {
+  if (!isObj(c)) return false;
+  const groupsOk = (g: unknown): boolean =>
+    Array.isArray(g) && g.every((grp) => Array.isArray(grp) && grp.every(stmtShapeOk));
+  if (!groupsOk(c.conditionGroups) || !groupsOk(c.conclusionGroups)) return false;
+  return isStrArray(c.allowedTheoremFns);
+}
+
+/**
+ * LedgerState 边界形状校验（导出供测试）：props/order/edges/vars/branch/
+ * refutationTarget/cfg 七字段逐个核对类型；字段缺失（如 branch undefined）即非法。
+ * 独立函数而非内联：假 host 的返回值在测试里也要过它。
+ */
+export function ledgerStateShapeOk(s: unknown): s is LedgerState {
+  if (!isObj(s)) return false;
+  // props: Record<string, PropEntry>
+  if (!isObj(s.props)) return false;
+  for (const p of Object.values(s.props)) {
+    if (!isObj(p)) return false;
+    if (typeof p.id !== 'string') return false;
+    if (!Array.isArray(p.params)) return false;
+    for (const d of p.params) {
+      if (!isObj(d)) return false;
+      if (typeof d.name !== 'string' || typeof d.sort !== 'string' || !SORTS.has(d.sort)) return false;
+      if (typeof d.kind !== 'string' || !PARAM_KINDS.has(d.kind)) return false;
+    }
+    if (!stmtShapeOk(p.formula)) return false;
+    if (typeof p.color !== 'string' || !PROP_COLORS.has(p.color)) return false;
+    if (!(p.badge === null || (typeof p.badge === 'string' && PROP_BADGES.has(p.badge)))) return false;
+    if (typeof p.source !== 'string' || !PROP_SOURCES.has(p.source)) return false;
+  }
+  // order: string[]
+  if (!isStrArray(s.order)) return false;
+  // edges: RelEdge[]（premises: string[]，conclusion: string）
+  if (!Array.isArray(s.edges)) return false;
+  for (const e of s.edges) {
+    if (!isObj(e) || !isStrArray(e.premises) || typeof e.conclusion !== 'string') return false;
+  }
+  // vars: Record<string, VarEntry>
+  if (!isObj(s.vars)) return false;
+  for (const v of Object.values(s.vars)) {
+    if (!isObj(v)) return false;
+    if (typeof v.name !== 'string' || typeof v.sort !== 'string' || !SORTS.has(v.sort)) return false;
+    if (typeof v.active !== 'boolean' || !isStrArray(v.props)) return false;
+    if (v.activatedBy !== undefined && typeof v.activatedBy !== 'string') return false;
+  }
+  // branch: BranchFrame | null（字段必须存在——undefined 视为非法）
+  if (s.branch === undefined || !(s.branch === null || branchShapeOk(s.branch))) return false;
+  // refutationTarget: string | null
+  if (!(s.refutationTarget === null || typeof s.refutationTarget === 'string')) return false;
+  // cfg: LedgerConfig
+  if (!cfgShapeOk(s.cfg)) return false;
+  return true;
+}
+
+/** step 只做最小边界核对（kind 判别字段）；深层解析错误由引擎折成 E0 反馈 */
+function ledgerStepShapeOk(step: unknown): step is LedgerStep {
+  return isObj(step) && typeof step.kind === 'string';
+}
+
+export interface V2RouteOpts {
+  /** /api/v2/check 宿主调用超时（默认 15s；测试注入更短值） */
+  checkTimeoutMs?: number;
+}
+
+/** v2 三路由（host 注入：测试传假 host，生产接 Task 2 createCheckerHost()）；v1 路由不受影响 */
+export function registerV2Routes(app: FastifyInstance, host: CheckerHost, opts: V2RouteOpts = {}): void {
+  const checkTimeoutMs = opts.checkTimeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS;
+
+  app.get('/api/v2/exercises', async () => {
+    return listV2Exercises().map((e) => ({ id: e.id, title: e.title, statementZh: e.statementZh }));
+  });
+
+  app.get('/api/v2/exercises/:id', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const ex = getV2Exercise(id);
+    if (ex === undefined) {
+      return reply.code(404).send({ error: `题目「${id}」不存在` });
+    }
+    // 初态直接 initLedger(ex.cfg)（不走 initV2Exercise：其未知 id 抛 Error，404 已在上判掉）
+    return {
+      id: ex.id,
+      title: ex.title,
+      statementZh: ex.statementZh,
+      initialState: initLedger(ex.cfg),
+      // 定理 id → 中文名（THEOREM_FNS 注册表查 zhName；未知 id 兜底原样透出）
+      allowedTheorems: ex.cfg.allowedTheoremFns.map((fn) => ({ id: fn, zhName: THEOREM_FNS[fn]?.zhName ?? fn })),
+    };
+  });
+
+  app.post('/api/v2/check', async (req, reply) => {
+    const body = req.body as { exerciseId?: unknown; state?: unknown; step?: unknown } | undefined;
+    const ex = typeof body?.exerciseId === 'string' ? getV2Exercise(body.exerciseId) : undefined;
+    // T1 交接：未知 id 必须在路由层判掉——initV2Exercise/子进程对未知 id 抛 Error 而非 404
+    if (ex === undefined) {
+      return reply.code(404).send({ error: `题目「${String(body?.exerciseId ?? '')}」不存在` });
+    }
+    if (!ledgerStateShapeOk(body?.state)) {
+      return reply.code(400).send({ error: 'state 结构非法' });
+    }
+    const state = body.state as LedgerState;
+    // Review Focus #3 白名单不变量：state.cfg 可伪造，一律以题库 cfg 为准——
+    // state.cfg.allowedTheoremFns ⊆ 题库授权集，越界即 400
+    const unauthorized = state.cfg.allowedTheoremFns.filter((fn) => !ex.cfg.allowedTheoremFns.includes(fn));
+    if (unauthorized.length > 0) {
+      return reply.code(400).send({ error: `state 中含本题白名单之外的定理函数：${unauthorized.join('、')}` });
+    }
+    if (!ledgerStepShapeOk(body?.step)) {
+      return reply.code(400).send({ error: 'step 结构非法' });
+    }
+    const msg: Req = { id: String(req.id), op: 'step', state, step: body.step as LedgerStep };
+    try {
+      const resp = await withTimeout(host.call(msg), checkTimeoutMs);
+      if (!resp.ok) {
+        // 协议级失败（引擎异常等——未知题目已在上判掉）：checker 侧故障，502
+        return reply.code(502).send({ error: resp.error });
+      }
+      return { ok: true, state: resp.state, feedback: resp.feedback, usedPropIds: resp.usedPropIds };
+    } catch (e) {
+      const detail = e instanceof Error ? e.message : String(e);
+      if (e instanceof CheckerTimeoutError) {
+        return reply.code(504).send({ error: `checker 服务超时：${detail}` });
+      }
+      return reply.code(502).send({ error: `checker 服务不可用：${detail}` });
+    }
   });
 }

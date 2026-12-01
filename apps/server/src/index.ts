@@ -4,7 +4,8 @@ import fastifyStatic from '@fastify/static';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { registerRoutes } from './routes.ts';
+import { registerRoutes, registerV2Routes } from './routes.ts';
+import { createCheckerHost } from './checker-host.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_DIST = join(here, '../../web/dist');
@@ -12,6 +13,11 @@ const DEFAULT_DIST = join(here, '../../web/dist');
 export async function buildServer(opts: { webDist?: string | null } = {}) {
   const app = Fastify({ logger: false });
   registerRoutes(app);
+  // v2 宿主（计划 Task 2）：构造不 spawn——首次 call 才拉起子进程（惰性），v1 请求零开销；
+  // v2 路由经 /api/v2/* 使用之，server 关闭时回收子进程
+  const checkerHost = createCheckerHost();
+  registerV2Routes(app, checkerHost);
+  app.addHook('onClose', async () => checkerHost.dispose());
   const dist = opts.webDist ?? DEFAULT_DIST;
   if (opts.webDist !== null && existsSync(dist)) {
     await app.register(fastifyStatic, { root: dist });
