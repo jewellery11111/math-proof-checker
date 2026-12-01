@@ -93,6 +93,14 @@ describe('判断语句审计（第三轮裁决 #2）', () => {
     expect(r.feedback[0]!.code).toBe('E5_AUDIT_FAILED');
     expect(r.feedback[0]!.message).toContain('x=0.5');
   });
+  it('9b. CAD fails 但模型无可读赋值（assignments={}）→ 消息不含 "{}"（终审 #5）', () => {
+    const st = mk({ F: { text: 'x>2', color: 'green' }, Q: { text: 'x>9', color: 'gray' } });
+    const au = tableAuditor({ [`${stmtKey(P('x>2'))} ‖ ${stmtKey(P('x>2'))} ⟹ ${stmtKey(P('x>9'))}`]: { verdict: 'fails', counterexample: { assignments: {} } } });
+    const r = judge(st, au, ['F'], 'Q');
+    expect(r.feedback[0]!.code).toBe('E5_AUDIT_FAILED');
+    expect(r.feedback[0]!.message).not.toContain('{}');
+    expect(r.feedback[0]!.message).not.toContain('例如取');
+  });
   it('10. 域外（stub unknown）→ E5_NOT_AUDITABLE，账本不变', () => {
     const st = mk({ F: { text: 'x>2', color: 'green' }, Q: { text: 'lim(x)=1', color: 'gray' } });
     const r = judge(st, stubAuditor, ['F'], 'Q');

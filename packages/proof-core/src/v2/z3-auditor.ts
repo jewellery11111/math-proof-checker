@@ -39,11 +39,44 @@ export function createZ3Auditor(opts: Z3AuditorOptions = {}): SemanticAuditor {
     if (/^unknown/m.test(stdout)) return 'unknown';
     return null;
   };
+  // 模型值归一（终审 #2）：十进制直取原文；z3 对负值打 (- 2.0)、分数打 (/ 1.0 2.0)——
+  // 单层括号形解析出数值后 Number 归一为可读串（(- 2.0) → -2、(/ 1.0 2.0) → 0.5），
+  // 单层内非数值（如 (- x)）保留 SMT 原文；嵌套超一层 / 不认识的形 → null（保守跳过该符号，
+  // 展示层宁缺毋错）。此前值模式只接十进制，负值/分数反例展示退化为 {}。
+  const modelValue = (raw: string): string | null => {
+    const t = raw.trim();
+    if (/^-?[0-9]+(\.[0-9]+)?$/.test(t)) return t;
+    const numOf = (s: string): number | null => {
+      if (!/^-?[0-9]+(\.[0-9]+)?$/.test(s)) return null;
+      const n = Number(s);
+      return Number.isFinite(n) ? n : null;
+    };
+    const neg = /^\(\s*-\s+([^()\s]+)\s*\)$/.exec(t);
+    if (neg !== null) {
+      const n = numOf(neg[1]!);
+      return n === null ? t : String(-n);
+    }
+    const div = /^\(\s*\/\s+([^()\s]+)\s+([^()\s]+)\s*\)$/.exec(t);
+    if (div !== null) {
+      const a = numOf(div[1]!);
+      const b = numOf(div[2]!);
+      if (a === null || b === null || b === 0) return t;   // 非数值 / 除零：保留原文
+      const q = a / b;
+      return Number.isFinite(q) ? String(q) : t;
+    }
+    return null;
+  };
   const parseModel = (stdout: string): Record<string, string> => {
     const out: Record<string, string> = {};
-    // 形如 ((define-fun x () Real 0.5)) 的行——提取符号与值
-    for (const m of stdout.matchAll(/\(define-fun\s+([\wₐ-ₜ₀-₉]+)\s+\(\)\s+\w+\s+([-0-9./]+)\s*\)/g)) {
-      out[m[1]!] = m[2]!;
+    // 形如 ((define-fun x () Real 0.5)) / ((define-fun |x₀| () Real (- 2.0))) 的片段——
+    // 提取符号与值。符号两种形：裸名（[\wₐ-ₜ₀-₉]+）与 SMT quoted symbol（|…|，smt-translate
+    // 的 smtSym 转义产物，终审 C1）——后者剥引号解析回 v2 裸名，反例 assignments 键保持裸名
+    //（下游展示不变）。
+    for (const m of stdout.matchAll(/\(define-fun\s+(\|[^|]+\||[\wₐ-ₜ₀-₉]+)\s+\(\)\s+\w+\s+([-0-9./]+|\([^()]*\))\s*\)/g)) {
+      const sym = m[1]!;
+      const name = sym.startsWith('|') && sym.endsWith('|') ? sym.slice(1, -1) : sym;
+      const value = modelValue(m[2]!);
+      if (value !== null) out[name] = value;
     }
     return out;
   };

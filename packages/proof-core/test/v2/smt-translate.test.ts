@@ -139,4 +139,26 @@ describe('翻译规则细节（spec §7.2 表行）', () => {
     const sc = translateAudit({ ...base, context: [], premises: [gt({ kind: 'setComp', v: { name: 'x', sort: 'Real' }, body: gt(vr('x', 'Real'), num('0')) } as unknown as Term, num('0'))], conclusion: undefined });
     expect(sc.kind).toBe('refuse');
   });
+  it('Unicode 下标变量名经 |…| quoted symbol 转义（终审 C1：spec §10 走查记法进 SMT 脚本）', () => {
+    // v2 变量名含下标 Unicode（x₀/aₙ/Iₙ₊₁）直译进脚本后 z3 逐行报 unexpected character
+    // 并丢弃断言——CAD 通道对 spec 自己的记法静默失效。转义后声明与引用一致走 |x₀|。
+    const env = { 'x₀': 'Real', aₙ: 'Seq' } as Record<string, Sort>;
+    const r = translateAudit({
+      sortEnv: env,
+      defs: [],
+      context: [],
+      premises: [gt(vr('x₀', 'Real'), num('2'))],
+      conclusion: gt(vr('x₀', 'Real'), num('1')),
+    });
+    expect(r.kind).toBe('ok');
+    if (r.kind !== 'ok') return;
+    const d = r.declarations.join('\n');
+    const a = r.assertions.join('\n');
+    expect(d).toContain('(declare-const |x₀| Real)');
+    expect(a).toContain('(> |x₀| 2)');
+    expect(a).toContain('(not (> |x₀| 1))');
+    // 脚本内不得再出现裸的下标名（会逐行被 z3 丢弃）
+    expect(d).not.toContain(' x₀ ');
+    expect(a).not.toMatch(/[^|]x₀/);
+  });
 });

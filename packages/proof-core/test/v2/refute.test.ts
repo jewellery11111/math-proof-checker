@@ -128,4 +128,15 @@ describe('applyRefute 反证', () => {
     expect(r.ok).toBe(false);
     expect(r.feedback[0]!.code).toBe('E6_REFUTE_NOT_NEGATION');
   });
+  it('回退形参表守卫：sort 不一致的双裸互否不放行（终审 #3：T=(ℝ x:Real) x>0 vs S=(ℤ x:Int) x≤0）', () => {
+    // 两侧均带形参时须逐对 sort/kind 一致才准入裸形比对：α 等价忽略变元排序，sort 不比
+    // 则 ℤ 域反设被放行，分枝内全称消取得 1≤0 → 假命题染绿（不健全绿链）。
+    // 闭包形在此场景恒失配（∀x:Real 与 ∀x:Int 的 binder sort 不等，¬ 归一后 ∃/∀ 也失配），
+    // 故本例恰好钉住回退路径的守卫。
+    let st = withTFormal();
+    st = applyDecl(st, 'SZ', [{ name: 'x', sort: 'Int', kind: 'formal' }], le(vr('x', 'Int'), num('0'))).state ?? st;
+    const r = applyRefute(st, noAuditor, 'T', 'SZ');
+    expect(r.ok).toBe(false);
+    expect(r.feedback[0]!.code).toBe('E6_REFUTE_NOT_NEGATION');
+  });
 });

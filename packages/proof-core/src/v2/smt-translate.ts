@@ -43,6 +43,17 @@ class TranslateRefuse extends Error {
   constructor(reason: string) { super(reason); this.name = 'TranslateRefuse'; }
 }
 
+// —— SMT 符号转义（终审 C1） ——
+
+/**
+ * v2 变量名可含下标 Unicode（x₀/aₙ/Iₙ₊₁，spec §10 走查记法），直译进 SMT 脚本后
+ * z3 逐行报 unexpected character 并丢弃该断言——CAD 通道对 spec 自己的记法静默失效。
+ * SMT-LIB 的 quoted symbol（|…|）承载任意字符（z3 5.4.1 实测 |x₀| 声明/引用/模型全通）：
+ * 纯 [A-Za-z0-9_] 名保持裸写（可读性），其余一律 |name|。账本侧内部状态（intVars/
+ * declared 等）仍用裸名，只在脚本产出点经本助手转义。
+ */
+const smtSym = (name: string): string => (/^[A-Za-z0-9_]+$/.test(name) ? name : `|${name}|`);
+
 // —— 内建数集与排序桶 ——
 
 /** 内建数集：ℕ/ℤ 走 Int 域（下限 1），ℚ/ℝ 走 Real 域（min=null 无下限断言） */
@@ -192,9 +203,10 @@ function declareVar(st: TrState, name: string, dom: 'Int' | 'Real', sort: Sort):
   st.declared.set(name, dom);
   if (dom === 'Int') st.intVars.add(name);
   st.originSort.set(name, sort);
-  st.declarations.push(`(declare-const ${name} ${dom})`);
-  if (dom === 'Int') st.declarations.push(`(assert (>= ${name} 1))`);
-  else if (POS_REAL_SORTS.has(sort)) st.declarations.push(`(assert (> ${name} 0))`);
+  const sym = smtSym(name);
+  st.declarations.push(`(declare-const ${sym} ${dom})`);
+  if (dom === 'Int') st.declarations.push(`(assert (>= ${sym} 1))`);
+  else if (POS_REAL_SORTS.has(sort)) st.declarations.push(`(assert (> ${sym} 0))`);
 }
 
 // —— 项翻译 ——
@@ -268,7 +280,7 @@ function trTerm(st: TrState, t: Term): string {
         // 自由变量兜底：调用方 sortEnv 未登记（如 Task 5 的 sortEnv={} 场景）按 Real 兜底声明
         declareVar(st, t.name, 'Real', 'Real');
       }
-      return t.name;
+      return smtSym(t.name);
     }
     case 'num':
       return t.value;
@@ -668,10 +680,11 @@ function trQuant(st: TrState, s: { kind: 'forall' | 'exists'; var: string; sort:
     st.quantStack.pop();
   }
   // Int 域下限随量词内联：binder 遮蔽全局声明时 (>= v 1) 仍精确成立（词法上不依赖全局断言）
+  const sym = smtSym(s.var);
   const wrapped = dom === 'Int'
-    ? (s.kind === 'forall' ? `(=> (>= ${s.var} 1) ${inner})` : `(and (>= ${s.var} 1) ${inner})`)
+    ? (s.kind === 'forall' ? `(=> (>= ${sym} 1) ${inner})` : `(and (>= ${sym} 1) ${inner})`)
     : inner;
-  const out = `(${s.kind} ((${s.var} ${dom})) ${wrapped})`;
+  const out = `(${s.kind} ((${sym} ${dom})) ${wrapped})`;
   return out;
 }
 

@@ -15,6 +15,12 @@ function err(code: ErrorCode, vars: Record<string, string>): { state: null; feed
   return { state: null, feedback: [fb.error(code, v2Msg(code, vars))], ok: false };
 }
 
+/** 反例展示后缀：cex 缺失或 assignments 为空（求解器模型无法提供可读赋值）时省略反例展示 */
+function cexSuffix(cex: CexDetail | undefined): string {
+  if (cex === undefined || Object.keys(cex.assignments).length === 0) return '';
+  return `，例如取 {${Object.entries(cex.assignments).map(([k, v]) => `${k}=${v}`).join(', ')}} 时前真后假`;
+}
+
 export function judge(
   st: LedgerState,
   auditor: SemanticAuditor,
@@ -65,9 +71,7 @@ export function judge(
     }));
     const failed = verdicts.find((v) => v.r.verdict === 'fails');
     if (failed !== undefined) {
-      const cexF = failed.r.counterexample;
-      const cexStr = cexF === undefined ? '' : `，例如取 {${Object.entries(cexF.assignments).map(([k, v]) => `${k}=${v}`).join(', ')}} 时前真后假`;
-      return err('E5_AUDIT_FAILED', { cex: cexStr, premises: premises.join(')∩('), conclusion });
+      return err('E5_AUDIT_FAILED', { cex: cexSuffix(failed.r.counterexample), premises: premises.join(')∩('), conclusion });
     }
     if (verdicts.every((v) => v.r.verdict === 'unknown')) return err('E5_NOT_AUDITABLE', {});
     // 通过：边入账（§7.5：边记录、正常染色；unknown 支以角标记为未验证环节）
@@ -78,15 +82,14 @@ export function judge(
       const pBest = colors.reduce((a, b) => (COLOR_RANK[b!] > COLOR_RANK[a!] ? b : a), 'gray' as PropColor);
       const cur = st.props[conclusion]!.color;
       const someUnknown = verdicts.some((v) => v.r.verdict === 'unknown');
-      // §7.5（spec §10 例 2 步骤 3 同款）：全部支 holds 且原黄/灰的结论升绿 + `cad-verified`
-      // 角标——前提色只作下限，CAD 验证本身把黄/灰抬到绿（黄前提 Iₙ.init 经 Z3 判 N 绿）。
-      // 有 unknown 支时 `unverified-link` 优先（角标语义：链上存在未验证环节）。
+      // 混合支通过时 q 由前提染色升绿（全 holds 且原黄/灰，升绿带 `cad-verified`）/
+      // 有 unknown 支时带 `unverified-link`；非灰结论在结构通道自匹配，不入此路径
+      //（establishedFacts 含结论自身 → structMatch 命中，角标不变）。
       const best: PropColor = !someUnknown && COLOR_RANK[pBest] < COLOR_RANK.green ? 'green' : pBest;
       const badge: PropBadge = someUnknown
         ? 'unverified-link'
         : best === 'green' && COLOR_RANK[cur] <= COLOR_RANK.yellow ? 'cad-verified' : null;
       if (COLOR_RANK[best] > COLOR_RANK[cur]) out = setColor(out, conclusion, best, badge);
-      else if (badge !== null && COLOR_RANK[cur] >= COLOR_RANK.green) out = setColor(out, conclusion, cur, badge);
     }
     // 承载命题变非灰时激活其 * 新变量（spec §3.2 变量表规则）——与下方单支路由同款处理
     if (out.props[conclusion]!.color !== 'gray') {
@@ -110,8 +113,7 @@ export function judge(
     else verdict = 'unknown';
   }
   if (verdict === 'cad-fails') {
-    const cexStr = cex === undefined ? '' : `，例如取 {${Object.entries(cex.assignments).map(([k, v]) => `${k}=${v}`).join(', ')}} 时前真后假`;
-    return err('E5_AUDIT_FAILED', { cex: cexStr, premises: premises.join(')∩('), conclusion });
+    return err('E5_AUDIT_FAILED', { cex: cexSuffix(cex), premises: premises.join(')∩('), conclusion });
   }
   if (verdict === 'unknown') return err('E5_NOT_AUDITABLE', {});
   // 5. 边入账（含灰支也计入——裁决：边记录、不染色）

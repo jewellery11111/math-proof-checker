@@ -81,7 +81,21 @@ export function applyRefute(
   const nEntry = out.props[negate]!;
   const nForm = assertedForm(nEntry);
   const tRaw = out.props[target]!.formula;
-  if (!negationPair(tForm, nForm) && !negationPair(tRaw, nEntry.formula)) {
+  // 终审 #3：双裸回退放行前加形参表守卫——两侧均带形参时长度相等且逐对 sort/kind 一致
+  //（名字不要求同——双裸比对本就按各自名字 α 结构比），不满足 → 维持拒绝。否则
+  // T=(ℝ x:Real) x>0 与 S=(ℤ x:Int) x≤0 的裸形互否被放行（matcher 的 α 等价忽略排序，
+  // 闭包形又因 ∃/∀ 折叠恒失配），分枝内全称消取得 1≤0 → 假命题染绿。
+  // 单侧无形参的自由变元混合形（refute.test.ts「内联声明」回归钉）沿用既有放行行为。
+  const tParams = out.props[target]!.params;
+  const nParams = nEntry.params;
+  const paramsAligned =
+    tParams.length === 0 || nParams.length === 0
+    || (tParams.length === nParams.length
+      && tParams.every((p1, i) => {
+        const p2 = nParams[i]!;
+        return p1.sort === p2.sort && p1.kind === p2.kind;
+      }));
+  if (!negationPair(tForm, nForm) && !(paramsAligned && negationPair(tRaw, nEntry.formula))) {
     abortBranch(out);
     return err('E6_REFUTE_NOT_NEGATION', { negate, target, hint: `正确的经典否定形如：${JSON.stringify(nForm).slice(0, 80)}…` });
   }
