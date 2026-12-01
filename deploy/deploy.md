@@ -57,3 +57,19 @@ z3 --version   # 验证
 - z3 缺席时系统照常运行：CAD 判定全部落"无法判定"（E5_NOT_AUDITABLE / 注意语句保持黄），永不误判绿。
 - systemd 单元无需改动（z3 为按需子进程）。
 - 本机开发环境（macOS）等价安装：`brew install z3`。
+
+## 8. Checker 守护进程（v2 判定服务）
+
+v2 账本判定（`/api/v2/check`）不经 Fastify 主进程跑引擎——z3 审计是同步阻塞调用，放在请求路径会冻住事件循环。主进程只做异步转发，真正的判定在一个**长驻 checker 子进程**里完成（`apps/server/src/checker-host.ts` / `checker-child.ts`）：
+
+- **tsx 子进程**：宿主按 `node --import tsx apps/server/src/checker-child.ts` 拉起子进程（与 server dev 脚本同款加载器），stdin/stdout 按行 JSON-RPC 通信。子进程**无状态**：每个 step 请求自带完整账本状态，不在子进程里持久化任何账本。注意子进程靠 server 进程的 cwd 解析 `tsx` 包——pnpm workspace 下仓库根与 `apps/server` 两种 cwd 均实测可解析（systemd 单元 `WorkingDirectory=/opt/proof-practice` 满足）；改用其它部署布局时需保证 tsx 可从该 cwd 解析。
+- **按需自动重启**：首次 v2 请求到达时才 spawn（惰性，v1 请求零开销）；server 关闭（systemd stop 触发 dispose）时回收子进程；子进程在 stdin EOF 后排空剩余响应自行退出，不留孤儿进程。
+- **Z3_PATH 透传**：子进程继承 server 进程的环境变量，z3 探测（`process.env.Z3_PATH ?? 'z3' --version`）在子进程内首次请求时执行一次并缓存。systemd 下需要非 PATH 路径的 z3 时：
+  ```bash
+  sudo systemctl edit proof-practice
+  #   [Service]
+  #   Environment=Z3_PATH=/usr/local/bin/z3
+  sudo systemctl restart proof-practice
+  ```
+  探测失败（z3 缺席/路径错）时子进程降级 stub 审计器——CAD 落"无法判定"（E5_NOT_AUDITABLE），与 §7 的降级语义一致，永不误判绿。
+- **死亡重启语义**：子进程崩溃（如 z3 卡死被杀）后，宿主把在飞请求按原顺序自动重发到新拉起的子进程，请求不丢；单请求最多重试 3 次，超过即拒绝（`ECheckerDead`，API 层返回 502）。宿主本身无单请求 deadline，由 API 路由层兜底 15s 超时（返回 504）。正常运维无需手动干预守护进程；`systemctl restart proof-practice` 会连同子进程一起重建。
