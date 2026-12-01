@@ -14,3 +14,4 @@ export * from './exercises/app-sup-unique';
 export * from './exercises/app-nested-common';
 export * from './exercises/app-nested-one-point';
 export * from './exercises';
+export * from './exercises-v2';
