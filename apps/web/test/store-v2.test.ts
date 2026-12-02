@@ -1,0 +1,104 @@
+// v2 store 单元测试（计划 ③b Task 1）：纯 reducer 行为，5 条必测 + qedDone 语义
+import { describe, it, expect } from 'vitest';
+import { initLedger } from '@proof/core';
+import type { LedgerConfig } from '@proof/core';
+import { initialV2State, v2Reducer } from '../src/store-v2';
+import type { V2AppState } from '../src/store-v2';
+import type { V2ExerciseView, LabView, V2CheckResult } from '../src/api-v2';
+
+// 最小账本配置：空条件/结论组 + 空定理白名单
+const CFG: LedgerConfig = { conditionGroups: [], conclusionGroups: [], allowedTheoremFns: [] };
+
+const view: V2ExerciseView = {
+  id: 'e2-1', title: '例 1', statementZh: '∀n∈ℕ,(n>0)',
+  initialState: initLedger(CFG),
+  allowedTheorems: [],
+};
+
+// 夹具：work 态现场（ledger 为最小 LedgerState，无步骤，未证毕）
+function workState(): V2AppState {
+  return { phase: 'work', current: view, ledger: view.initialState, steps: [], qedDone: false };
+}
+
+// 引擎成功返回的新账本（模拟推进：多了一条命题）
+const okDecl: V2CheckResult = {
+  ok: true,
+  state: { ...view.initialState, order: ['P1'] },
+  feedback: [{ code: 'OK_STEP', severity: 'success', message: 'ok' }],
+};
+
+// 引擎失败：state=null，仅反馈
+const badDecl: V2CheckResult = {
+  ok: false, state: null,
+  feedback: [{ code: 'E0_PARSE_ERROR', severity: 'error', message: '不行' }],
+};
+
+// 成功但不改账本的步骤（如 qed 未通过 / 纯提示步）
+const okNoState: V2CheckResult = {
+  ok: true, state: null,
+  feedback: [{ code: 'OK_STEP', severity: 'success', message: 'ok' }],
+};
+
+describe('v2Reducer', () => {
+  it('①openExercise 进入 work 且 ledger=initialState', () => {
+    const s = v2Reducer(initialV2State(), { type: 'openExercise', view });
+    expect(s.phase).toBe('work');
+    if (s.phase === 'work') {
+      expect(s.ledger).toEqual(view.initialState);
+      expect(s.steps).toEqual([]);
+      expect(s.qedDone).toBe(false);
+    }
+  });
+  it('②stepChecked 成功且 state 非空 → 推进 ledger 并记录步骤', () => {
+    const s = v2Reducer(workState(), {
+      type: 'stepChecked', step: { kind: 'decl', text: '命题 P1：n>0' }, result: okDecl,
+    });
+    if (s.phase !== 'work') throw new Error('not work');
+    expect(s.ledger).toEqual(okDecl.state);
+    expect(s.steps).toHaveLength(1);
+    expect(s.steps[0]!.step.kind).toBe('decl');
+    expect(s.steps[0]!.feedback[0]!.code).toBe('OK_STEP');
+    // decl 成功不触发证毕标记
+    expect(s.qedDone).toBe(false);
+  });
+  it('③stepChecked 失败（result.ok=false）→ 保留现场仅记步骤', () => {
+    const before = workState();
+    const s = v2Reducer(before, {
+      type: 'stepChecked', step: { kind: 'decl', text: '命题 P1：n>0' }, result: badDecl,
+    });
+    if (s.phase !== 'work') throw new Error('not work');
+    expect(s.ledger).toEqual(before.ledger);
+    expect(s.steps).toHaveLength(1);
+    expect(s.steps[0]!.feedback[0]!.severity).toBe('error');
+    expect(s.qedDone).toBe(false);
+  });
+  it('④stepChecked 成功但 state=null → ledger 不变', () => {
+    const before = workState();
+    const s = v2Reducer(before, {
+      type: 'stepChecked', step: { kind: 'qed' }, result: okNoState,
+    });
+    if (s.phase !== 'work') throw new Error('not work');
+    expect(s.ledger).toEqual(before.ledger);
+    expect(s.steps).toHaveLength(1);
+    // ledger 未推进 → 即使 ok 也不标记证毕
+    expect(s.qedDone).toBe(false);
+  });
+  it('⑤lab 初始化动作进入 lab 态', () => {
+    const labView: LabView = { cfg: CFG, initialState: initLedger(CFG) };
+    const s = v2Reducer(initialV2State(), { type: 'openLab', view: labView });
+    expect(s.phase).toBe('lab');
+    if (s.phase === 'lab') {
+      expect(s.ledger).toEqual(labView.initialState);
+      expect(s.steps).toEqual([]);
+    }
+  });
+  it('qed 步成功且 ledger 推进 → qedDone=true', () => {
+    const qedResult: V2CheckResult = {
+      ok: true, state: view.initialState,
+      feedback: [{ code: 'OK_PROVED', severity: 'success', message: '证毕' }],
+    };
+    const s = v2Reducer(workState(), { type: 'stepChecked', step: { kind: 'qed' }, result: qedResult });
+    if (s.phase !== 'work') throw new Error('not work');
+    expect(s.qedDone).toBe(true);
+  });
+});
