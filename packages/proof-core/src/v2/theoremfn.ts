@@ -68,47 +68,55 @@ export function applyTheoremFn(
     }
     subs[spec.label] = { text: termKey(tv.value), sort: got };
   }
-  // ③ 前提关：每条条件模板只在**所给命题池**（非灰）中找匹配（缺哪条报哪条）。
-  // 简报订正：简报代码把全账本 establishedFacts 混入匹配池——已确立但未引用的命题也能顶替
-  // 条件，前提关形同虚设（用例 ③「少给一条」钉死"所给命题池"语义，与本函数注释一致）
+  // ③ 前提关（2026-12-02 裁决：灰前提方案扩展到定理函数，对齐判断语句第三轮裁决 #2）：
+  // 每条条件模板只在**所给命题池**中找匹配（缺哪条报哪条），池**不再滤灰**——实验台里 lem
+  // 声明的灰命题可直接引用。简报订正：简报代码把全账本 establishedFacts 混入匹配池——已确立
+  // 但未引用的命题也能顶替条件，前提关形同虚设（用例 ③「少给一条」钉死"所给命题池"语义）
   const condStmts = buildConditions(def, subs);
   const pool = premiseIds.map((pid) => ({ pid, pp: st.props[pid] }));
   for (const { pid, pp } of pool) {
     if (pp === undefined) return err('E5_UNKNOWN_PROP', { id: pid });
   }
   const poolFacts = pool
-    .filter(({ pp }) => pp !== undefined && pp.color !== 'gray')
     .map(({ pp }) => ({ propId: pp!.id, stmt: canonQuant(assertedForm(pp!)) }));
-  const nonGrayColors = pool
-    .filter(({ pp }) => pp !== undefined && pp.color !== 'gray')
-    .map(({ pp }) => pp!.color);
   const matchedColors: PropColor[] = [];
   for (let i = 0; i < condStmts.length; i++) {
     const cond = canonQuant(condStmts[i]!);
     if (matchEstablished(cond, poolFacts, st) === null) {
-      return err('E2_PRECONDITION_MISSING', { thm: def.zhName, missing: `第 ${i + 1} 条条件命题未在所给命题中确立` });
+      return err('E2_PRECONDITION_MISSING', { thm: def.zhName, missing: `第 ${i + 1} 条条件命题未在所给前提中给出` });
     }
-    // 颜色归属（fix round 1，审查 Important）：一条条件可由多条所给命题承载，按引用顺序取首个
-    // 非灰命中会把蓝承载的条件记成排在前面的黄（['N1','U'] 顺序下有上界实由蓝承载）——逐条收集
-    // 能独立承载本条件的非灰池成员颜色，取最高（蓝>绿>黄）；条件靠多条命题拼合才成立时无单独
-    // 承载者，退而取全体非灰所给命题的最高色（保守记强色）
+    // 颜色归属（fix round 1 + 灰前提放开）：一条条件可由多条所给命题承载——逐条收集能独立
+    // 承载本条件的池成员颜色，取最高（蓝>绿>黄>灰）。灰+非灰混合承载时非灰者独立成立该条件，
+    // 冗余灰不拖累；**全部承载者皆灰 → 该条件记灰**（含灰支不染色，颜色只从全部确立的前提流出）。
+    // 条件靠多条命题拼合才成立时无单独承载者：全体池成员皆为承载，池内含灰 → 记灰，
+    // 否则取全体最高色（保守记强色）
     const carriers = pool
-      .filter(({ pp }) => pp !== undefined && pp.color !== 'gray' &&
-        matchEstablished(cond, [{ propId: pp.id, stmt: canonQuant(assertedForm(pp)) }], st) !== null)
+      .filter(({ pp }) => matchEstablished(cond, [{ propId: pp!.id, stmt: canonQuant(assertedForm(pp!)) }], st) !== null)
       .map(({ pp }) => pp!.color);
-    matchedColors.push(inheritedColor(carriers.length > 0 ? carriers : nonGrayColors));
+    matchedColors.push(
+      carriers.length > 0
+        ? inheritedColor(carriers)
+        : pool.some(({ pp }) => pp!.color === 'gray') ? 'gray' : inheritedColor(pool.map(({ pp }) => pp!.color)),
+    );
   }
   // ④ 产出
   if (def.outputs === undefined || def.outSort === null) return err('E2_FN_ARG_BAD', { thm: def.zhName, reason: '该定理为判定型，请使用判定型句式' });
   if (st.vars[outVar] !== undefined || st.props[outVar] !== undefined) return err('E1_DUP_VAR', { name: outVar });
   const built = buildOutputs(def, subs, outVar);
   let out = declareVar(st, { name: outVar, sort: def.outSort, active: true, props: [] });
-  const color = inheritedColor(matchedColors.length > 0 ? matchedColors : ['green']);
+  // 含灰支不染色（对齐裁决 #2）：任一条件仅由灰承载 → 输出性质命题保持原色灰；
+  // 全部承载者非灰 → 按原继承规则取最高色（无条件定理记绿，arc 即此用法）
+  const hasGraySupport = matchedColors.includes('gray');
+  const color: PropColor = hasGraySupport ? 'gray' : inheritedColor(matchedColors.length > 0 ? matchedColors : ['green']);
   for (const p of built.props) {
     const id = `${outVar}.${p.key}`;
     out = declareProp(out, { id, owner: outVar, params: [], formula: p.formula, color, badge: null, source: 'theorem' });
   }
-  return { state: out, feedback: [fb.ok('OK_STEP', `「${def.zhName}」已用于 ${outVar}；性质命题 ${built.props.map((p) => `${outVar}.${p.key}`).join('、')} 染为 ${color}。`)], ok: true };
+  const propsText = built.props.map((p) => `${outVar}.${p.key}`).join('、');
+  const dyeText = hasGraySupport
+    ? `性质命题 ${propsText} 保持灰色（所给前提含灰支，不染色）`
+    : `性质命题 ${propsText} 染为 ${color}`;
+  return { state: out, feedback: [fb.ok('OK_STEP', `「${def.zhName}」已用于 ${outVar}；${dyeText}。`)], ok: true };
 }
 
 export function applyJudgedFn(
@@ -127,7 +135,8 @@ export function applyJudgedFn(
   const cp = st.props[conclusionId];
   if (pp === undefined) return err('E5_UNKNOWN_PROP', { id: premiseId });
   if (cp === undefined) return err('E5_UNKNOWN_PROP', { id: conclusionId });
-  if (pp.color === 'gray') return err('E2_PRECONDITION_MISSING', { thm: def.zhName, missing: `前提命题「${premiseId}」尚未确立（灰）` });
+  // 灰前提放开（2026-12-02 裁决，对齐判断语句裁决 #2）：灰命题可作判定型前提——匹配照做、
+  // 边计入；染色取 inheritedColor([灰, 结论原色]) = 结论原色，天然「含灰支不染色」且不降级
   // ② 参数（判定型定理也可带参，如 finite_cover 的 I/Iₙ）
   const env: Record<string, Sort> = Object.fromEntries(Object.values(st.vars).map((v) => [v.name, v.sort]));
   const subs: Subs = {};
@@ -156,7 +165,11 @@ export function applyJudgedFn(
     const color = inheritedColor([pp.color, cp.color]);
     let out = setColor(st, conclusionId, color);
     out = recordEdge(out, { premises: [premiseId], conclusion: conclusionId });
-    return { state: out, feedback: [fb.ok('OK_STEP', `「${def.zhName}」成立：${premiseId} ⟹ ${conclusionId}，「${conclusionId}」染为 ${color}。`)], ok: true };
+    // 灰前提时结论保持原色（不染色），反馈如实区分「染色」与「保持」
+    const dyeText = pp.color === 'gray'
+      ? `前提含灰支不染色，「${conclusionId}」保持 ${color}`
+      : `「${conclusionId}」染为 ${color}`;
+    return { state: out, feedback: [fb.ok('OK_STEP', `「${def.zhName}」成立：${premiseId} ⟹ ${conclusionId}，${dyeText}。`)], ok: true };
   };
   const fwd = tryOnce(judged.premise(subs), judged.conclusion(subs));
   if (fwd !== null && fwd.ok) return fwd;

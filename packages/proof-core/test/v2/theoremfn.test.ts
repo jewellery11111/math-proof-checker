@@ -22,7 +22,7 @@ function supScenario() {
   // U：(ℝ *M=x0) ∀ℕ t, t≤M —— M 绑定代入后为 ∀ℕ t, t≤x0
   st = applyDecl(st, 'U', [{ name: 'M', sort: 'Real', kind: 'bound', initTerm: vr('x0', 'Real') }],
     substStmt(fa('t', 'Nat', le(vr('t', 'Nat'), vr('M', 'Real'))), { M: vr('x0', 'Real') })).state ?? st;
-  // 简报笔误订正：用例 ① 的期望色「U 蓝 > N1 黄 → 蓝」要求 U 非灰（灰命题不入前提匹配池）
+  // 用例 ① 的期望色「U 蓝 > N1 黄 → 蓝」要求条件①的承载者非灰——灰承载会触发含灰支不染色（输出灰）
   st = setColor(st, 'U', 'blue');
   // N1：1∈ℕ 注意语句 → 黄
   st = applyDecl(st, 'N1', [], atom('in', num('1'), vr('ℕ', 'RSet'))).state ?? st;
@@ -68,6 +68,34 @@ describe('applyTheoremFn 四道关卡', () => {
     // 简报笔误订正：2*n 是算术项——解析为 binop times，不是谓词原子（statement.ts 无 times 谓词）
     expect(r.state!.props['n.r']!.formula).toEqual(atom('gt', { kind: 'binop', op: 'times', left: num('2'), right: vr('n', 'Nat') }, vr('M', 'Real')));
   });
+  it('⑦ 灰前提方案（2026-12-02 裁决）：全灰所给命题可过前提关，输出保持灰', () => {
+    // 实验台场景：lem 声明（U/N1）后未注意（灰），直接引用 sup——匹配放行，产物 s→p∩r 为灰
+    let st = supScenario();
+    st = setColor(st, 'U', 'gray');
+    st = setColor(st, 'N1', 'gray');
+    const r = applyTheoremFn(st, noAuditor, 'sup', ['set ℕ'], 's', ['U', 'N1']);
+    expect(r.ok).toBe(true);
+    expect(r.state!.props['s.p']!.color).toBe('gray');
+    expect(r.state!.props['s.r']!.color).toBe('gray');
+    expect(r.state!.vars['s']!.active).toBe(true);
+  });
+  it('⑧ 含灰支不染色：条件①蓝承载、条件②仅灰承载 → 输出灰（不借蓝染强）', () => {
+    let st = supScenario();
+    st = setColor(st, 'N1', 'gray');  // U 蓝（承载条件①有上界），N1 灰（承载条件②非空）
+    const r = applyTheoremFn(st, noAuditor, 'sup', ['set ℕ'], 's', ['U', 'N1']);
+    expect(r.ok).toBe(true);
+    expect(r.state!.props['s.p']!.color).toBe('gray');
+    expect(r.state!.props['s.r']!.color).toBe('gray');
+  });
+  it('⑧b 冗余灰不拖累：条件①由蓝 U 独立承载，灰命题仅重复承载 → 输出仍蓝', () => {
+    let st = supScenario();
+    // B2 灰、断言内容与 U 绑定后相同（∀ℕ t, t≤x0）——灰不是承重者，不触发含灰支不染色
+    st = applyDecl(st, 'B2', [], fa('t', 'Nat', le(vr('t', 'Nat'), vr('x0', 'Real')))).state ?? st;
+    const r = applyTheoremFn(st, noAuditor, 'sup', ['set ℕ'], 's', ['U', 'N1', 'B2']);
+    expect(r.ok).toBe(true);
+    expect(r.state!.props['s.p']!.color).toBe('blue');
+    expect(r.state!.props['s.r']!.color).toBe('blue');
+  });
 });
 
 describe('applyJudgedFn 判定型', () => {
@@ -87,9 +115,6 @@ describe('applyJudgedFn 判定型', () => {
     expect(st.edges.some((e) => e.premises.includes('Q') && e.conclusion === 'P')).toBe(true);
   });
   it('⑥ 前提侧不匹配 → E2_PRECONDITION_MISSING', () => {
-    let st = judgedScenario();
-    st = setColor(st, 'Q', 'gray');
-    st = setColor(st, 'Q', 'yellow');  // 黄但内容不变——改用另一条不匹配前提
     let st2 = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['conv_bounded'] });
     st2 = applyConstruct(st2, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st2;
     st2 = applyDecl(st2, 'Q2', [], gt(vr('aₙ', 'Seq'), num('0'))).state ?? st2;
@@ -98,5 +123,21 @@ describe('applyJudgedFn 判定型', () => {
     const r = applyJudgedFn(st2, noAuditor, 'conv_bounded', 'P', 'Q2', ['aₙ']);
     expect(r.ok).toBe(false);
     expect(r.feedback[0]!.code).toBe('E2_PRECONDITION_MISSING');
+  });
+  it('⑨ 灰前提方案（2026-12-02 裁决）：灰前提通过判定，结论保持灰并记边', () => {
+    let st = judgedScenario();
+    st = setColor(st, 'Q', 'gray');  // 实验台式剥灰：前提未确立
+    const r = applyJudgedFn(st, noAuditor, 'conv_bounded', 'P', 'Q', ['aₙ']);
+    expect(r.ok).toBe(true);
+    expect(r.state!.props['P']!.color).toBe('gray');
+    expect(r.state!.edges.some((e) => e.premises.includes('Q') && e.conclusion === 'P')).toBe(true);
+  });
+  it('⑨b 灰前提不降级：结论已绿 → 保持绿（含灰支不染色 + 只升级不降级）', () => {
+    let st = judgedScenario();
+    st = setColor(st, 'P', 'green');
+    st = setColor(st, 'Q', 'gray');
+    const r = applyJudgedFn(st, noAuditor, 'conv_bounded', 'P', 'Q', ['aₙ']);
+    expect(r.ok).toBe(true);
+    expect(r.state!.props['P']!.color).toBe('green');
   });
 });
