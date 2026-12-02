@@ -77,6 +77,9 @@ export function App() {
   // —— 实验台：lab 无 exerciseId，检查走 /api/v2/lab/check；「回到主页」重拉占位题列表 ——
   if (state.phase === 'lab') {
     const submit = (step: LedgerStep) => {
+      // 在途标记先行（终审 Important #2）：pending 期间 UI 禁用提交入口，
+      // 防连点后旧账本随第二步上送、乱序响应回退可见账本
+      dispatch({ type: 'submitStart' });
       postV2LabCheck({ state: state.ledger, step })
         .then((result) => dispatch({ type: 'labStepChecked', step, result }))
         .catch((e: Error) => dispatch({ type: 'submitFailed', message: `服务器通信失败，请重试：${e.message}` }));
@@ -85,6 +88,7 @@ export function App() {
       <LabPage
         ledger={state.ledger}
         steps={state.steps}
+        pending={state.pending}
         submitError={state.submitError}
         onSubmit={submit}
         onHome={() => { dispatch({ type: 'backToPick' }); load(); }}
@@ -94,6 +98,8 @@ export function App() {
 
   // —— 解题页：work 态三栏；qed / 放弃反证是独立回调（都汇入同一 postV2Check 通道） ——
   const submit = (step: LedgerStep) => {
+    // 在途标记先行（终审 Important #2）：同 lab——连点保护由 pending + 按钮 disabled 承担
+    dispatch({ type: 'submitStart' });
     postV2Check({ exerciseId: state.current.id, state: state.ledger, step })
       .then((result) => dispatch({ type: 'stepChecked', step, result }))
       .catch((e: Error) => dispatch({ type: 'submitFailed', message: `服务器通信失败，请重试：${e.message}` }));
@@ -104,6 +110,7 @@ export function App() {
       view={state.current}
       ledger={state.ledger}
       steps={state.steps}
+      pending={state.pending}
       submitError={state.submitError}
       onSubmit={submit}
       onQed={() => submit({ kind: 'qed' })}

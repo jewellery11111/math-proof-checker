@@ -51,6 +51,8 @@
 .v2-qed-btn { padding: 6px 14px; cursor: pointer; background: #1b5e20; color: #fff; border: none; border-radius: 4px; }
 .v2-abort-btn { padding: 6px 14px; cursor: pointer; background: #b00020; color: #fff; border: none; border-radius: 4px; }
 .v2-submit-btn { align-self: flex-start; padding: 6px 14px; cursor: pointer; }
+/* 提交入口在途禁用（终审 Important #2）：视觉复用 v2-entry-btn:disabled 的同款灰化 */
+.v2-step-form button:disabled { opacity: 0.45; cursor: not-allowed; }
 
 /* 软键盘：恰好两行按键（spec §3.1 判定子集） */
 .v2-soft-keyboard { display: flex; flex-direction: column; gap: 6px; }

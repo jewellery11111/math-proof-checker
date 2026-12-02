@@ -9,9 +9,11 @@ import { StepForm, draftToStep } from './StepForm';
 import { SoftKeyboard } from './SoftKeyboard';
 import { StepList } from './StepList';
 
-export function LabPage({ ledger, steps, submitError, onSubmit, onHome }: {
+export function LabPage({ ledger, steps, pending = false, submitError, onSubmit, onHome }: {
   ledger: LedgerState;
   steps: StepRecordV2[];
+  /** 检查请求在途（终审 Important #2）：禁用提交本句/放弃反证，防乱序响应回退账本 */
+  pending?: boolean;
   submitError?: string;
   onSubmit(step: LedgerStep): void;
   onHome(): void;
@@ -45,6 +47,7 @@ export function LabPage({ ledger, steps, submitError, onSubmit, onHome }: {
           theoremOptions={theoremOptions}
           branchOpen={ledger.branch !== null}
           showQed={false}
+          pending={pending}
           onSubmit={(draft) => onSubmit(draftToStep(draft))}
         />
         <SoftKeyboard />

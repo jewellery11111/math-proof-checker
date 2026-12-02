@@ -107,7 +107,7 @@ export function draftToStep(draft: StepDraft): LedgerStep {
   }
 }
 
-export function StepForm({ sentence, propNames, theoremOptions, branchOpen, showQed = true, onSubmit }: {
+export function StepForm({ sentence, propNames, theoremOptions, branchOpen, showQed = true, pending = false, onSubmit }: {
   sentence: string;                                     // 初始/外部复位句式（中文标签）
   propNames: string[];                                  // 现有命题名（灰/黄/蓝/绿全列，UI 不做语义过滤）
   theoremOptions: Array<{ id: string; zhName: string; judged: boolean }>;
@@ -115,6 +115,9 @@ export function StepForm({ sentence, propNames, theoremOptions, branchOpen, show
   /** 实验台以「回到主页」替换「证毕」（spec §9）：false 时证毕按钮与下拉「证毕」句式都不渲染；
    * 缺省 true 保持解题页行为（Task 4 新增可选参，旧调用零改动） */
   showQed?: boolean;
+  /** 检查请求在途（终审 Important #2）：禁用提交本句/证毕/放弃反证——请求侧无第二道防线，
+   * 连点的第二步会携带旧账本上送，乱序响应回退时第一步推进就从右栏消失了 */
+  pending?: boolean;
   onSubmit(draft: StepDraft): void;
 }): JSX.Element {
   // 句式：父组件传 sentence 作初始/复位值（如提交成功后清空），用户改动走内部 state
@@ -266,11 +269,11 @@ export function StepForm({ sentence, propNames, theoremOptions, branchOpen, show
         {/* spec §9 中栏「证毕！！」按钮：反证分枝未开时在场；点击直接提交 qed 草稿。
             实验台（showQed=false）不渲染——其无证毕语义，主页按钮由 LabPage 自行提供 */}
         {!branchOpen && showQed && (
-          <button type="button" className="v2-qed-btn" data-testid="qed-btn" onClick={() => onSubmit({ kind: 'qed' })}>证毕！！</button>
+          <button type="button" className="v2-qed-btn" data-testid="qed-btn" disabled={pending} onClick={() => onSubmit({ kind: 'qed' })}>证毕！！</button>
         )}
         {/* spec §9：分枝激活时中栏出现「放弃反证」；分枝内命题与激活变量的作废由引擎裁决 */}
         {branchOpen && (
-          <button type="button" className="v2-abort-btn" data-testid="abort-btn" onClick={() => onSubmit({ kind: 'abortRefutation' })}>放弃反证</button>
+          <button type="button" className="v2-abort-btn" data-testid="abort-btn" disabled={pending} onClick={() => onSubmit({ kind: 'abortRefutation' })}>放弃反证</button>
         )}
       </div>
 
@@ -367,7 +370,7 @@ export function StepForm({ sentence, propNames, theoremOptions, branchOpen, show
       {kind === 'qed' && <p className="muted">证毕：直接提交，审计条件关与结论关（spec §6.8）。</p>}
 
       {kind !== undefined && (
-        <button type="button" className="v2-submit-btn" data-testid="step-form-submit" onClick={submit}>提交本句</button>
+        <button type="button" className="v2-submit-btn" data-testid="step-form-submit" disabled={pending} onClick={submit}>提交本句</button>
       )}
       {missing.length > 0 && <p className="error-text">请先填写：{missing.join('、')}</p>}
     </section>

@@ -11,10 +11,12 @@ import type { StepDraft } from './StepForm';
 import { SoftKeyboard } from './SoftKeyboard';
 import { StepList } from './StepList';
 
-export function WorkPage({ view, ledger, steps, submitError, onSubmit, onQed, onAbortRefute, onBack }: {
+export function WorkPage({ view, ledger, steps, pending = false, submitError, onSubmit, onQed, onAbortRefute, onBack }: {
   view: V2ExerciseView;
   ledger: LedgerState;
   steps: StepRecordV2[];
+  /** 检查请求在途（终审 Important #2）：禁用提交本句/证毕/放弃反证，防乱序响应回退账本 */
+  pending?: boolean;
   /** 服务器通信失败提示（store submitError，成功/失败都不清除，仅换题时重置） */
   submitError?: string;
   onSubmit(step: LedgerStep): void;
@@ -59,6 +61,7 @@ export function WorkPage({ view, ledger, steps, submitError, onSubmit, onQed, on
           propNames={propNames}
           theoremOptions={theoremOptions}
           branchOpen={branchOpen}
+          pending={pending}
           onSubmit={handleDraft}
         />
         <SoftKeyboard />

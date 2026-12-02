@@ -17,7 +17,7 @@ const view: V2ExerciseView = {
 
 // 夹具：work 态现场（ledger 为最小 LedgerState，无步骤，未证毕）
 function workState(): V2AppState {
-  return { phase: 'work', current: view, ledger: view.initialState, steps: [], qedDone: false };
+  return { phase: 'work', current: view, ledger: view.initialState, steps: [], pending: false, qedDone: false };
 }
 
 // 引擎成功返回的新账本（模拟推进：多了一条命题）
@@ -131,6 +131,36 @@ describe('v2Reducer', () => {
     const reopened = v2Reducer(s, { type: 'openLab', view: labView });
     if (reopened.phase !== 'lab') throw new Error('not lab');
     expect(reopened.submitError).toBeUndefined();
+  });
+  it('⑨submitStart 置 pending 且重复置位幂等；结果动作复位（终审 Important #2：连点提交保护）', () => {
+    const started = v2Reducer(workState(), { type: 'submitStart' });
+    if (started.phase !== 'work') throw new Error('not work');
+    expect(started.pending).toBe(true);
+    // 连点第二次提交：请求动作重复 dispatch 不产生第二次在途语义（UI 由 pending 持续禁用入口，
+    // 杜绝第二步携带旧账本上送、乱序响应回退可见账本）
+    const again = v2Reducer(started, { type: 'submitStart' });
+    if (again.phase !== 'work') throw new Error('not work');
+    expect(again.pending).toBe(true);
+    // 结果到达即复位（成功推进账本的同时 pending 归 false，提交入口重新可用）
+    const done = v2Reducer(again, {
+      type: 'stepChecked', step: { kind: 'decl', text: '命题 P1：n>0' }, result: okDecl,
+    });
+    if (done.phase !== 'work') throw new Error('not work');
+    expect(done.pending).toBe(false);
+    expect(done.ledger).toEqual(okDecl.state);
+  });
+  it('⑩lab 在途同规则：submitStart 置位，submitFailed 复位（网络失败不得锁死提交入口）', () => {
+    const labView: LabView = { cfg: CFG, initialState: initLedger(CFG) };
+    const lab = v2Reducer(initialV2State(), { type: 'openLab', view: labView });
+    if (lab.phase !== 'lab') throw new Error('not lab');
+    expect(lab.pending).toBe(false);
+    const started = v2Reducer(lab, { type: 'submitStart' });
+    if (started.phase !== 'lab') throw new Error('not lab');
+    expect(started.pending).toBe(true);
+    const failed = v2Reducer(started, { type: 'submitFailed', message: '服务器通信失败' });
+    if (failed.phase !== 'lab') throw new Error('not lab');
+    expect(failed.pending).toBe(false);
+    expect(failed.submitError).toBe('服务器通信失败');
   });
   it('qed 步成功且 ledger 推进 → qedDone=true', () => {
     const qedResult: V2CheckResult = {
