@@ -13,7 +13,7 @@ export type V2AppState =
   | { phase: 'pick'; exercises: V2ExerciseListItem[] }
   // pending（终审 Important #2）：检查请求在途标记——submitStart 置位、结果/失败动作复位。
   // 无它时学生连点两次提交，第二步携带旧账本，两步都接受且后到响应会把先到推进从右栏覆盖掉
-  | { phase: 'work'; current: V2ExerciseView; ledger: LedgerState; steps: StepRecordV2[]; pending: boolean; qedDone: boolean; submitError?: string }
+  | { phase: 'work'; current: V2ExerciseView; ledger: LedgerState; steps: StepRecordV2[]; pending: boolean; submitError?: string }
   | { phase: 'lab'; ledger: LedgerState; steps: StepRecordV2[]; pending: boolean; submitError?: string };
 
 export function initialV2State(): V2AppState {
@@ -46,7 +46,6 @@ export function v2Reducer(state: V2AppState, action: V2Action): V2AppState {
         ledger: action.view.initialState,
         steps: [],
         pending: false,
-        qedDone: false,
         submitError: undefined,
       };
     case 'backToPick':
@@ -71,17 +70,16 @@ export function v2Reducer(state: V2AppState, action: V2Action): V2AppState {
       if (state.phase !== 'work') return state;
       const steps = [...state.steps, { step: action.step, feedback: action.result.feedback }];
       // 结果动作复位 pending（终审 Important #2）：无论成败，本次请求已结束
-      // ok 且返回了新账本才推进；失败或无状态变更保留现场仅追加步骤（与 v1 store 一致）
+      // ok 且返回了新账本才推进；失败或无状态变更保留现场仅追加步骤（与 v1 store 一致）。
+      // 完成横幅不落 state：WorkPage 由 steps 里成功的 qed 记录独立推导（qedDone 死状态已删，终审 M2）
       if (action.result.ok && action.result.state !== null) {
-        // v2 无目标列表可推导「完成」：证毕以 qed 步成功推进账本为准
-        const qedDone = action.step.kind === 'qed' ? true : state.qedDone;
-        return { ...state, ledger: action.result.state, steps, pending: false, qedDone };
+        return { ...state, ledger: action.result.state, steps, pending: false };
       }
       return { ...state, steps, pending: false };
     }
     case 'labStepChecked': {
       // Task 4 补（Task 1 有意留白）：与 work 的 stepChecked 同哲学——
-      // ok 且 state 非空才推进账本；失败保留现场仅记步骤。lab 无证毕目标，无 qedDone 概念
+      // ok 且 state 非空才推进账本；失败保留现场仅记步骤。lab 无证毕目标，无完成标记概念
       if (state.phase !== 'lab') return state;
       const steps = [...state.steps, { step: action.step, feedback: action.result.feedback }];
       if (action.result.ok && action.result.state !== null) {

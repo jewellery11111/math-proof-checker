@@ -1,4 +1,5 @@
-// v2 store 单元测试（计划 ③b Task 1）：纯 reducer 行为，5 条必测 + qedDone 语义
+// v2 store 单元测试（计划 ③b Task 1）：纯 reducer 行为，T1 五条必测 + 在途保护语义
+//（终审修复波：qedDone 死状态已删——完成横幅由 WorkPage 从 steps 的成功 qed 记录独立推导）
 import { describe, it, expect } from 'vitest';
 import { initLedger } from '@proof/core';
 import type { LedgerConfig } from '@proof/core';
@@ -15,9 +16,9 @@ const view: V2ExerciseView = {
   allowedTheorems: [],
 };
 
-// 夹具：work 态现场（ledger 为最小 LedgerState，无步骤，未证毕）
+// 夹具：work 态现场（ledger 为最小 LedgerState，无步骤，不在途）
 function workState(): V2AppState {
-  return { phase: 'work', current: view, ledger: view.initialState, steps: [], pending: false, qedDone: false };
+  return { phase: 'work', current: view, ledger: view.initialState, steps: [], pending: false };
 }
 
 // 引擎成功返回的新账本（模拟推进：多了一条命题）
@@ -46,7 +47,7 @@ describe('v2Reducer', () => {
     if (s.phase === 'work') {
       expect(s.ledger).toEqual(view.initialState);
       expect(s.steps).toEqual([]);
-      expect(s.qedDone).toBe(false);
+      expect(s.pending).toBe(false); // 新开题目不在途：提交入口可用
     }
   });
   it('②stepChecked 成功且 state 非空 → 推进 ledger 并记录步骤', () => {
@@ -58,30 +59,28 @@ describe('v2Reducer', () => {
     expect(s.steps).toHaveLength(1);
     expect(s.steps[0]!.step.kind).toBe('decl');
     expect(s.steps[0]!.feedback[0]!.code).toBe('OK_STEP');
-    // decl 成功不触发证毕标记
-    expect(s.qedDone).toBe(false);
   });
   it('③stepChecked 失败（result.ok=false）→ 保留现场仅记步骤', () => {
     const before = workState();
     const s = v2Reducer(before, {
       type: 'stepChecked', step: { kind: 'decl', text: '命题 P1：n>0' }, result: badDecl,
     });
+    // before 与 s 同步收窄（终审 M3：V2AppState 联合类型上直接取 .ledger 是 TS2339）
+    if (before.phase !== 'work') throw new Error('not work');
     if (s.phase !== 'work') throw new Error('not work');
     expect(s.ledger).toEqual(before.ledger);
     expect(s.steps).toHaveLength(1);
     expect(s.steps[0]!.feedback[0]!.severity).toBe('error');
-    expect(s.qedDone).toBe(false);
   });
   it('④stepChecked 成功但 state=null → ledger 不变', () => {
     const before = workState();
     const s = v2Reducer(before, {
       type: 'stepChecked', step: { kind: 'qed' }, result: okNoState,
     });
+    if (before.phase !== 'work') throw new Error('not work');
     if (s.phase !== 'work') throw new Error('not work');
     expect(s.ledger).toEqual(before.ledger);
     expect(s.steps).toHaveLength(1);
-    // ledger 未推进 → 即使 ok 也不标记证毕
-    expect(s.qedDone).toBe(false);
   });
   it('⑤lab 初始化动作进入 lab 态', () => {
     const labView: LabView = { cfg: CFG, initialState: initLedger(CFG) };
@@ -162,13 +161,17 @@ describe('v2Reducer', () => {
     expect(failed.pending).toBe(false);
     expect(failed.submitError).toBe('服务器通信失败');
   });
-  it('qed 步成功且 ledger 推进 → qedDone=true', () => {
+  it('qed 步成功推进 ledger：steps 记录 qed+成功反馈，供 WorkPage 推导完成横幅（qedDone 死状态已删）', () => {
     const qedResult: V2CheckResult = {
       ok: true, state: view.initialState,
       feedback: [{ code: 'OK_PROVED', severity: 'success', message: '证毕' }],
     };
     const s = v2Reducer(workState(), { type: 'stepChecked', step: { kind: 'qed' }, result: qedResult });
     if (s.phase !== 'work') throw new Error('not work');
-    expect(s.qedDone).toBe(true);
+    expect(s.ledger).toEqual(qedResult.state);
+    // 横幅推导所需的两要素都在 steps 里：qed 步 + success 反馈（WorkPage.tsx 独立推导）
+    expect(s.steps).toHaveLength(1);
+    expect(s.steps[0]!.step.kind).toBe('qed');
+    expect(s.steps[0]!.feedback[0]!.severity).toBe('success');
   });
 });

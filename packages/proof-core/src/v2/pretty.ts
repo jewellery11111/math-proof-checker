@@ -1,8 +1,14 @@
 // v2 命题可读文本（前端右栏/步骤区渲染用；非 LaTeX，纯文本）
 import type { Stmt, Term, Sort } from '../types';
 
-const SORT_ZH: Partial<Record<Sort, string>> = {
+// Sort 中文名表（终审 M4 单一出处：原 core 只列 7 个数值域、LeftPanel 自持全表含 Seq/Intv 族，
+// 两份已漂移。现归一为此处全表并导出——量词域渲染与左栏变量列表同源，右栏公式的
+// Seq/Intv 族量词域随之获得中文。全 Record 对 Sort 联合穷尽：将来加 Sort 编译期即逼着补中文）
+export const SORT_ZH: Record<Sort, string> = {
   Real: 'ℝ', RealPos: 'ℝ⁺', Rat: 'ℚ', RatPos: 'ℚ⁺', Nat: 'ℕ', NatPos: 'ℕ*', Int: 'ℤ',
+  Seq: '数列', RSet: '实数集', IntSeq: '闭区间列', Cover: '覆盖',
+  Intv: '区间', IntvOpen: '开区间', IntvClosed: '闭区间',
+  IntvSeq: '区间列', IntvSeqOpen: '开区间列', IntvSeqClosed: '闭区间列',
 };
 
 export function termPretty(t: Term): string {
@@ -45,11 +51,12 @@ export function stmtPretty(s: Stmt): string {
     case 'implies': return `${stmtPretty(s.antecedent)} ⟶ ${stmtPretty(s.consequent)}`;
     case 'not': return `¬(${stmtPretty(s.inner)})`;
     case 'forall': {
-      const dom = SORT_ZH[s.sort] ?? s.sort;
+      // 全表 Record 穷尽 Sort，无需 fallback（新 Sort 未补中文会直接编译错）
+      const dom = SORT_ZH[s.sort];
       return `∀${s.var}∈${dom},(${stmtPretty(s.body)})`;
     }
     case 'exists': {
-      const dom = SORT_ZH[s.sort] ?? s.sort;
+      const dom = SORT_ZH[s.sort];
       return `∃${s.var}∈${dom},(${stmtPretty(s.body)})`;
     }
   }

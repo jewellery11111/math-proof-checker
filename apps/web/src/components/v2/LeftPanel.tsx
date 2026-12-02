@@ -1,16 +1,9 @@
 // v2 左栏（计划 ③b Task 2）：题干 / 可用定理折叠 / 现有变量及性质
 // 纯展示组件：不做任何语义过滤或推导（前端零判定逻辑）
-import type { LedgerState, Sort } from '@proof/core';
+// Sort 中文名取 core 全量表（终审 M4：原左栏自持一份已与 core 漂移，归一为单一出处）
+import { SORT_ZH } from '@proof/core';
+import type { LedgerState } from '@proof/core';
 import type { V2AllowedTheorem } from '../../api-v2';
-
-// 展示用 Sort 名（数值域沿用 v2/pretty.ts 的量词域写法，其余按 v1 render.ts 的中文风格；
-// 不导出复用是因为该表此前仅为量词渲染的私有实现，展示层自持一份避免动 v1/v2 core 文件）
-const SORT_ZH: Partial<Record<Sort, string>> = {
-  Real: 'ℝ', RealPos: 'ℝ⁺', Rat: 'ℚ', RatPos: 'ℚ⁺', Nat: 'ℕ', NatPos: 'ℕ*', Int: 'ℤ',
-  Seq: '数列', RSet: '实数集', IntSeq: '闭区间列', Cover: '覆盖',
-  Intv: '区间', IntvOpen: '开区间', IntvClosed: '闭区间',
-  IntvSeq: '区间列', IntvSeqOpen: '开区间列', IntvSeqClosed: '闭区间列',
-};
 
 /**
  * 「现有变量及性质」段（Task 4 从 LeftPanel 抽出）：解题页与实验台共用。
@@ -28,7 +21,7 @@ export function VarsSection({ ledger, title = '现有变量及性质' }: {
         {/* 行格式 `类型 名→性质链`；props 为性质命题 id，仅 join 不解析 */}
         {Object.values(ledger.vars).map((v) => (
           <li key={v.name} className="v2-var-item">
-            {SORT_ZH[v.sort] ?? v.sort} {v.name}→{v.props.join(' ∩ ')}
+            {SORT_ZH[v.sort]} {v.name}→{v.props.join(' ∩ ')}
             {/* 灰命题里的 * 新变量激活前不可用（spec §3.2），灰显标注 */}
             {!v.active && <span className="v2-var-inactive muted">（未激活）</span>}
           </li>
