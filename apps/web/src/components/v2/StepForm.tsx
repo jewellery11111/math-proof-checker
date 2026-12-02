@@ -326,7 +326,9 @@ export function StepForm({ sentence, propNames, theoremOptions, branchOpen, show
         <div className="v2-fields">
           <label>
             定理
-            <select value={vals.fnId ?? ''} onChange={(e) => setVal('fnId', e.target.value)}>
+            {/* testid 供 e2e 定位：label 文本「定理」与句式下拉的选中项「定理函数」子串相撞，
+                getByLabel 会双命中（Task 5 实跑发现），故定理下拉单独给稳定选择器 */}
+            <select data-testid="theorem-select" value={vals.fnId ?? ''} onChange={(e) => setVal('fnId', e.target.value)}>
               <option value="">— 选择定理 —</option>
               {theoremOptions.map((t) => <option key={t.id} value={t.id}>{t.zhName}</option>)}
             </select>
