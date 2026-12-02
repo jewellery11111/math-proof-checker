@@ -185,6 +185,13 @@ function ledgerStepShapeOk(step: unknown): step is LedgerStep {
   return isObj(step) && typeof step.kind === 'string';
 }
 
+// v2 步骤 kind 封闭集（core v2/types.ts LedgerStep 十种）：未知 kind 不能透传给子进程
+// ——引擎不识别会折成协议级失败落 502，边界处就该 400（#1）
+const STEP_KINDS: ReadonlySet<string> = new Set([
+  'decl', 'construct', 'judge', 'translate', 'refute',
+  'contradiction', 'notice', 'theoremFn', 'qed', 'abortRefutation',
+]);
+
 export interface V2RouteOpts {
   /** /api/v2/check 宿主调用超时（默认 15s；测试注入更短值） */
   checkTimeoutMs?: number;
@@ -232,10 +239,19 @@ export function registerV2Routes(app: FastifyInstance, host: CheckerHost, opts: 
     if (unauthorized.length > 0) {
       return reply.code(400).send({ error: `state 中含本题白名单之外的定理函数：${unauthorized.join('、')}` });
     }
+    // #2 一行硬化：白名单校验只盯 allowedTheoremFns，state.cfg 其余字段（如 conclusionGroups）
+    // 仍可伪造——校验通过后一律以题库 cfg 覆写，引擎与审计只信题库数据
+    state.cfg = ex.cfg;
     if (!ledgerStepShapeOk(body?.step)) {
       return reply.code(400).send({ error: 'step 结构非法' });
     }
-    const msg: Req = { id: String(req.id), op: 'step', state, step: body.step as LedgerStep };
+    const step = body.step as LedgerStep;
+    // #1：kind 必须属于 LedgerStep 封闭集——未知 kind 透传给子进程会折成协议级失败（502），
+    // 在边界处直接 400
+    if (!STEP_KINDS.has(step.kind)) {
+      return reply.code(400).send({ error: `未知 step 类型：${step.kind}` });
+    }
+    const msg: Req = { id: String(req.id), op: 'step', state, step };
     try {
       const resp = await withTimeout(host.call(msg), checkTimeoutMs);
       if (!resp.ok) {

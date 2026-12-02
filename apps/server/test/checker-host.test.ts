@@ -174,6 +174,25 @@ describe('dispose 语义（独立 host）', () => {
   }, 20_000);
 });
 
+// I1 回归：call() 先行拉起子进程（spawn 事件已消费）后，ready() 必须立即 resolve——
+// 修复前 ensureBoot 只等 once('spawn')，事件已发永不再触发，ready() 永久挂死
+describe('ready 在 call 之后（I1 回归）', () => {
+  it('call() 成功后 ready() 立即返回（不挂死）', async () => {
+    const h4 = createCheckerHost();        // 独立 host：ready 从未被调用过，child 由 call 直接拉起
+    try {
+      const r = await h4.call({ id: 'i1', op: 'init', exerciseId: 'arch-from-sup' });
+      expect(r.ok).toBe(true);             // call 已拉起本代子进程并应答
+      const verdict = await Promise.race([
+        h4.ready().then(() => 'resolved' as const),
+        new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 2000)),
+      ]);
+      expect(verdict).toBe('resolved');    // 修复前：once('spawn') 不再触发 → 等到 2s 超时
+    } finally {
+      h4.dispose();
+    }
+  }, 20_000);
+});
+
 // 类型层面自检：Resp 判别联合在调用点的收窄可用（钉协议形状）
 type _RespShape = Resp extends { ok: boolean; id: string } ? true : false;
 const _respShape: _RespShape = true;

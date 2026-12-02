@@ -40,6 +40,9 @@ export function createCheckerHost(opts: { command?: string; args?: string[] } = 
   let busy = false;                       // 串行队列：true = 有请求在飞
   let bootReject: ((e: Error) => void) | null = null;
   let boot: Promise<void> | null = null;
+  // 本代子进程是否已发出 spawn 事件（I1：call() 先行拉起后，ready() 见此标志立即 resolve——
+  // spawn 事件已被消费，once('spawn') 永不再触发，否则 ready() 挂死）
+  let spawnedThisGen = false;
   const queue: Array<() => void> = [];    // 待发请求（FIFO；死亡重启的在飞请求插队回填）
   const pending = new Map<string, Pending>(); // id → 在飞请求（响应按 id 分发）
 
@@ -47,6 +50,10 @@ export function createCheckerHost(opts: { command?: string; args?: string[] } = 
     if (child !== null) return child;
     const c = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'] });
     child = c;
+    spawnedThisGen = false;               // 换代：spawn 标志重置，等本代 spawn 事件再置 true
+    // spawn 标志必须在 ensureChild 处注册（而非 ensureBoot）：call() 先行拉起时 boot 的
+    // once('spawn') 尚未挂上，事件无处接收——见下方 ensureBoot 的 spawnedThisGen 分支
+    c.once('spawn', () => { spawnedThisGen = true; });
 
     // 按行缓冲（Review Focus #1）：readline 天然处理半行/多行到达——一次 write 多行请求
     // 也会逐行拆开 JSON.parse，再按 id 分发到 pending
@@ -80,6 +87,7 @@ export function createCheckerHost(opts: { command?: string; args?: string[] } = 
       if (disposed || deathHandled || child !== c) return;
       deathHandled = true;
       child = null;
+      spawnedThisGen = false;             // 本代已死：标志清零（新一代由 ensureChild 再重置）
       rl.close();
       busy = false;
       // pending 重新入队（保序插队：先发的先重试）；tries 超限的拒绝
@@ -123,6 +131,12 @@ export function createCheckerHost(opts: { command?: string; args?: string[] } = 
   function ensureBoot(): Promise<void> {
     if (child !== null && boot !== null) return boot;
     const c = ensureChild();
+    // I1：本代已 spawn（如 call() 先行拉起子进程）——spawn 事件已消费，once('spawn')
+    // 永不再触发；该代子进程必然已在运行，立即 resolve（否则 ready() 永久挂死）
+    if (spawnedThisGen) {
+      boot = Promise.resolve();
+      return boot;
+    }
     boot = new Promise<void>((res, rej) => {
       bootReject = rej;
       c.once('spawn', () => res());

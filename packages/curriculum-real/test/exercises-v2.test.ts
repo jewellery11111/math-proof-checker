@@ -1,8 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { listV2Exercises, getV2Exercise, initV2Exercise } from '../src/exercises-v2';
-import { initLedger, assertedForm } from '@proof/core';
-import { alphaEqualSym } from '@proof/core';
-import { vr, num, fa, ex, lt, andS, gt, eqS, inA } from '@proof/core';
+import { alphaEqualSym, vr, fa, inA } from '@proof/core';
 
 describe('占位题注册表', () => {
   it('三道题齐全且 id 唯一', () => {
@@ -39,6 +37,7 @@ describe('结论组 AST 可解析且形状正确', () => {
     const ex2 = getV2Exercise('app-sqrt2')!;
     const m = ex2.cfg.conclusionGroups[0]![0]!;
     expect(m.kind).toBe('exists');
+    if (m.kind !== 'exists') throw new Error('结论应为存在量词'); // 收窄 Stmt 联合后才能取 body
     expect(m.body.kind).toBe('and');
     const rhs = (m.body as { parts: { kind: string; args?: unknown[] }[] }).parts[1];
     expect(rhs!.kind).toBe('atom');
@@ -46,6 +45,7 @@ describe('结论组 AST 可解析且形状正确', () => {
   it('arch-from-sup 结论 = ∀x∃n(x<n)', () => {
     const m = getV2Exercise('arch-from-sup')!.cfg.conclusionGroups[0]![0]!;
     expect(m.kind).toBe('forall');
+    if (m.kind !== 'forall') throw new Error('结论应为全称量词'); // 收窄 Stmt 联合后才能取 body
     expect(m.body.kind).toBe('exists');
   });
 });

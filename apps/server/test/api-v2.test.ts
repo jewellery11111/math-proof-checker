@@ -105,6 +105,19 @@ describe('POST /api/v2/check', () => {
     expect(res.statusCode).toBe(400);
   });
 
+  it('未知 step.kind → 400（#1：LedgerStep 封闭集外不透传子进程）', async () => {
+    const host = makeFakeHost();
+    const app = buildApp(host);
+    const state = await initialStateOf(E1);
+    const res = await app.inject({
+      method: 'POST', url: '/api/v2/check',
+      payload: { exerciseId: E1, state, step: { kind: 'teleport' } },
+    });
+    expect(res.statusCode).toBe(400);
+    expect((res.json() as { error: string }).error).toContain('未知 step 类型');
+    expect(host.calls).toHaveLength(0);    // 边界判掉，不透传宿主
+  });
+
   it('未知 exerciseId → 404（T1 交接：initV2Exercise 未知 id 会抛 Error）', async () => {
     const res = await buildApp().inject({
       method: 'POST', url: '/api/v2/check',

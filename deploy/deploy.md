@@ -63,7 +63,7 @@ z3 --version   # 验证
 v2 账本判定（`/api/v2/check`）不经 Fastify 主进程跑引擎——z3 审计是同步阻塞调用，放在请求路径会冻住事件循环。主进程只做异步转发，真正的判定在一个**长驻 checker 子进程**里完成（`apps/server/src/checker-host.ts` / `checker-child.ts`）：
 
 - **tsx 子进程**：宿主按 `node --import tsx apps/server/src/checker-child.ts` 拉起子进程（与 server dev 脚本同款加载器），stdin/stdout 按行 JSON-RPC 通信。子进程**无状态**：每个 step 请求自带完整账本状态，不在子进程里持久化任何账本。注意子进程靠 server 进程的 cwd 解析 `tsx` 包——pnpm workspace 下仓库根与 `apps/server` 两种 cwd 均实测可解析（systemd 单元 `WorkingDirectory=/opt/proof-practice` 满足）；改用其它部署布局时需保证 tsx 可从该 cwd 解析。
-- **按需自动重启**：首次 v2 请求到达时才 spawn（惰性，v1 请求零开销）；server 关闭（systemd stop 触发 dispose）时回收子进程；子进程在 stdin EOF 后排空剩余响应自行退出，不留孤儿进程。
+- **按需自动重启**：首次 v2 请求到达时才 spawn（惰性，v1 请求零开销）；systemd stop 直接结束主进程，checker 子进程靠 stdin EOF 自行退出（结果等价，无孤儿）——stdin 关闭后排空剩余响应再退出。
 - **Z3_PATH 透传**：子进程继承 server 进程的环境变量，z3 探测（`process.env.Z3_PATH ?? 'z3' --version`）在子进程内首次请求时执行一次并缓存。systemd 下需要非 PATH 路径的 z3 时：
   ```bash
   sudo systemctl edit proof-practice
