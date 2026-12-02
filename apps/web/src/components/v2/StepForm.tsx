@@ -12,7 +12,10 @@ export type StepDraft =
   | { kind: 'refute'; target: string; negate: string; inlineDecl?: string }
   | { kind: 'contradiction'; left: string; right: string; qed: string }
   | { kind: 'notice'; prop: string }
-  | { kind: 'theoremFn'; fn: string; args: string; outVar?: string; premiseId?: string; conclusionId?: string }
+  // 定理函数 premises 升级为数组（终审 Important #1）：sup/inf/mono_bounded 等函数型定理的
+  // 条件模板需 ≥2 条前提，单选 premiseId 使 3 道占位题中 2 道无法经 UI 走完；
+  // 引擎 LedgerStep 本就消费 premises 数组（engine.ts 函数型分发取 outVar+premises），只差前端接口
+  | { kind: 'theoremFn'; fn: string; args: string; outVar?: string; premises: string[]; conclusionId?: string }
   | { kind: 'qed' } | { kind: 'abortRefutation' };
 
 // 下拉九项 = 九种语句的表单句式（kind ↔ 简报 StepDraft 集合一一对应）；
@@ -89,13 +92,13 @@ export function draftToStep(draft: StepDraft): LedgerStep {
     case 'notice':
       return { kind: 'notice', prop: draft.prop };
     case 'theoremFn': {
-      // 定理函数：函数型必填 outVar+premises；判定型填 conclusion+premise（premises 单元素）。
-      // 判型以 conclusionId 在场为准（表单只按选项 judged 标记渲染，引擎再以 registry 复核）
-      const premises = draft.premiseId ? [draft.premiseId] : [];
+      // 定理函数：函数型必填 outVar+premises（可多条，勾选序即数组序）；判定型填 conclusion+premises。
+      // 判型以 conclusionId 在场为准（表单只按选项 judged 标记渲染，引擎再以 registry 复核）；
+      // 引擎判定分支只消费 premises[0]（engine.ts），故判定型传单元素数组即与其语义对齐
       const args = splitArgs(draft.args);
       return draft.conclusionId
-        ? { kind: 'theoremFn', fn: draft.fn, args, outVar: '', premises, conclusion: draft.conclusionId }
-        : { kind: 'theoremFn', fn: draft.fn, args, outVar: draft.outVar ?? '', premises };
+        ? { kind: 'theoremFn', fn: draft.fn, args, outVar: '', premises: draft.premises, conclusion: draft.conclusionId }
+        : { kind: 'theoremFn', fn: draft.fn, args, outVar: draft.outVar ?? '', premises: draft.premises };
     }
     case 'qed':
       return { kind: 'qed' };
@@ -169,6 +172,27 @@ export function StepForm({ sentence, propNames, theoremOptions, branchOpen, show
     </label>
   );
 
+  // 前提复选框组（判断句式与定理函数句式共用）：勾选顺序即 premises 数组顺序（简报组装规则）。
+  // 判断与定理函数共享同一 premises state 无串扰——换句式/复位时 useEffect 与 resetFields 都会清空
+  const premiseChecks = (): JSX.Element => (
+    <fieldset>
+      <legend>前提（按勾选顺序计入）</legend>
+      {propNames.map((p) => (
+        <label key={p}>
+          <input
+            type="checkbox"
+            checked={premises.includes(p)}
+            onChange={(e) => {
+              setPremises(e.target.checked ? [...premises, p] : premises.filter((x) => x !== p));
+              if (missing.length > 0) setMissing([]);
+            }}
+          />
+          {p}
+        </label>
+      ))}
+    </fieldset>
+  );
+
   // 必填清单：标签与界面一致，缺失以标签列表提示；仅形状校验，无任何语义判断
   const requiredPairs = (): Array<[string, string]> => {
     switch (kind) {
@@ -180,9 +204,11 @@ export function StepForm({ sentence, propNames, theoremOptions, branchOpen, show
       case 'contradiction': return [['左方', vals.kLeft ?? ''], ['右方', vals.kRight ?? ''], ['结论', vals.kQed ?? '']];
       case 'notice': return [['命题', vals.nProp ?? '']];
       case 'theoremFn':
+        // 前提校验随句式分叉：判定型仍是单选下拉（引擎判定分支只消费 premises[0]）；
+        // 函数型是复选多选——至少勾一条，条数不够由引擎按条件模板逐条报缺（前端零判定）
         return judged
           ? [['定理', vals.fnId ?? ''], ['结论', vals.fnConclusion ?? ''], ['前提命题', vals.fnPremise ?? '']]
-          : [['定理', vals.fnId ?? ''], ['参数', vals.fnArgs ?? ''], ['输出变量', vals.fnOutVar ?? ''], ['前提命题', vals.fnPremise ?? '']];
+          : [['定理', vals.fnId ?? ''], ['参数', vals.fnArgs ?? ''], ['输出变量', vals.fnOutVar ?? ''], ['前提命题', premises.length > 0 ? '1' : '']];
       default: return []; // 证毕无需字段；未选句式在 submit 单独拦截
     }
   };
@@ -216,7 +242,8 @@ export function StepForm({ sentence, propNames, theoremOptions, branchOpen, show
         return {
           kind: 'theoremFn', fn: vals.fnId!, args: vals.fnArgs ?? '',
           ...(!judged && vals.fnOutVar ? { outVar: vals.fnOutVar } : {}),
-          ...(vals.fnPremise ? { premiseId: vals.fnPremise } : {}),
+          // 前提统一为数组：函数型取复选勾选序；判定型必过单选必填校验，包成单元素数组
+          premises: judged ? [vals.fnPremise!] : premises,
           ...(judged && vals.fnConclusion ? { conclusionId: vals.fnConclusion } : {}),
         };
       case 'qed': return { kind: 'qed' };
@@ -272,23 +299,7 @@ export function StepForm({ sentence, propNames, theoremOptions, branchOpen, show
 
       {kind === 'judge' && (
         <div className="v2-fields">
-          {/* 前提用复选框而非下拉：勾选顺序即 premises 顺序（简报组装规则） */}
-          <fieldset>
-            <legend>前提（按勾选顺序计入）</legend>
-            {propNames.map((p) => (
-              <label key={p}>
-                <input
-                  type="checkbox"
-                  checked={premises.includes(p)}
-                  onChange={(e) => {
-                    setPremises(e.target.checked ? [...premises, p] : premises.filter((x) => x !== p));
-                    if (missing.length > 0) setMissing([]);
-                  }}
-                />
-                {p}
-              </label>
-            ))}
-          </fieldset>
+          {premiseChecks()}
           {propSelect('结论', 'jConclusion')}
         </div>
       )}
@@ -333,7 +344,9 @@ export function StepForm({ sentence, propNames, theoremOptions, branchOpen, show
               {theoremOptions.map((t) => <option key={t.id} value={t.id}>{t.zhName}</option>)}
             </select>
           </label>
-          {/* judged 标记分叉（Review Focus #2 测试⑤钉死）：判定型结论/前提；函数型参数/输出变量+前提 */}
+          {/* judged 标记分叉（Review Focus #2 测试⑤钉死）：判定型结论/前提单选；
+              函数型参数/输出变量+前提复选多选（终审 Important #1：sup/inf/mono_bounded 等需
+              ≥2 条前提，单选下拉无法走完，复用判断句式的复选框模式，勾选序即数组序） */}
           {fnOpt === undefined ? (
             <p className="muted">请先选择定理。</p>
           ) : judged ? (
@@ -345,7 +358,7 @@ export function StepForm({ sentence, propNames, theoremOptions, branchOpen, show
             <>
               {text('参数', 'fnArgs', 'set ℕ / ints Iₙ（多个参数用逗号隔开）')}
               {text('输出变量', 'fnOutVar', 'a')}
-              {propSelect('前提命题', 'fnPremise')}
+              {premiseChecks()}
             </>
           )}
         </div>

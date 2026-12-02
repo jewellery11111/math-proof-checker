@@ -143,37 +143,40 @@ describe('StepForm', () => {
     expect(draftToStep(drafts[2]!)).toEqual({ kind: 'decl', text: 'lem U = ∀ℕ n, x0≥n' });
   });
 
-  it('⑤定理函数分叉：判定型显结论/前提下拉；函数型显输出变量+参数（前提两态都在）', () => {
+  it('⑤定理函数分叉：判定型显结论/前提单选；函数型显输出变量+参数+前提复选多选', () => {
     const drafts: StepDraft[] = [];
     const onSubmit = (d: StepDraft): void => { drafts.push(d); };
     render(
-      <StepForm sentence="定理函数" propNames={['P1']} theoremOptions={THEOREMS} branchOpen={false} onSubmit={onSubmit} />,
+      <StepForm sentence="定理函数" propNames={['P1', 'P2']} theoremOptions={THEOREMS} branchOpen={false} onSubmit={onSubmit} />,
     );
     const fn = screen.getByLabelText('定理');
-    // 判定型：结论 + 前提下拉；无 outVar/参数
+    // 判定型：结论 + 前提单选下拉；无 outVar/参数（引擎判定分支只消费 premises[0]，单选即其语义）
     fireEvent.change(fn, { target: { value: 'cauchy' } });
     expect(screen.getByLabelText('结论')).toBeDefined();
     expect(screen.getByLabelText('前提命题')).toBeDefined();
     expect(screen.queryByLabelText('输出变量')).toBeNull();
     expect(screen.queryByLabelText('参数')).toBeNull();
-    // 补充钉判定型 draft→step 组装：conclusion+premise，args 空、outVar 空串（LedgerStep 必带字段）
+    // 补充钉判定型 draft→step 组装：conclusion+premises 单元素数组，args 空、outVar 空串（LedgerStep 必带字段）
     fireEvent.change(screen.getByLabelText('结论'), { target: { value: 'P1' } });
     fireEvent.change(screen.getByLabelText('前提命题'), { target: { value: 'P1' } });
     fireEvent.click(screen.getByTestId('step-form-submit'));
-    expect(drafts[0]).toEqual({ kind: 'theoremFn', fn: 'cauchy', args: '', premiseId: 'P1', conclusionId: 'P1' });
+    expect(drafts[0]).toEqual({ kind: 'theoremFn', fn: 'cauchy', args: '', premises: ['P1'], conclusionId: 'P1' });
     expect(draftToStep(drafts[0]!)).toEqual({ kind: 'theoremFn', fn: 'cauchy', args: [], outVar: '', premises: ['P1'], conclusion: 'P1' });
-    // 函数型：输出变量 + 参数 + 前提；无结论
+    // 函数型：输出变量 + 参数 + 前提复选多选；无结论
     fireEvent.change(fn, { target: { value: 'sup' } });
     expect(screen.getByLabelText('输出变量')).toBeDefined();
     expect(screen.getByLabelText('参数')).toBeDefined();
-    expect(screen.getByLabelText('前提命题')).toBeDefined();
+    expect(screen.getByRole('group', { name: '前提（按勾选顺序计入）' })).toBeDefined();
     expect(screen.queryByLabelText('结论')).toBeNull();
-    // 补充钉函数型 draft→step 组装：args 段文本拆数组 + outVar + 单前提
-    fireEvent.change(screen.getByLabelText('参数'), { target: { value: 'set ℕ' } });
+    // 终审 Important #1 钉：勾选两条前提按序 → premises:['P1','P2']（顺序断言——引擎按
+    // 「所给命题池」匹配条件模板并按引用顺序定颜色归属，数组序不可翻转）
+    fireEvent.click(screen.getByLabelText('P1'));
+    fireEvent.click(screen.getByLabelText('P2'));
+    fireEvent.change(screen.getByLabelText('参数'), { target: { value: 'set ℕ, set ℝ' } });
     fireEvent.change(screen.getByLabelText('输出变量'), { target: { value: 's' } });
-    fireEvent.change(screen.getByLabelText('前提命题'), { target: { value: 'P1' } });
     fireEvent.click(screen.getByTestId('step-form-submit'));
-    expect(draftToStep(drafts[1]!)).toEqual({ kind: 'theoremFn', fn: 'sup', args: ['set ℕ'], outVar: 's', premises: ['P1'] });
+    expect(drafts[1]).toEqual({ kind: 'theoremFn', fn: 'sup', args: 'set ℕ, set ℝ', outVar: 's', premises: ['P1', 'P2'] });
+    expect(draftToStep(drafts[1]!)).toEqual({ kind: 'theoremFn', fn: 'sup', args: ['set ℕ', 'set ℝ'], outVar: 's', premises: ['P1', 'P2'] });
   });
 
   it('⑥证毕/放弃反证按钮按 branchOpen 显隐，点击分别提交 qed / abortRefutation 草稿', () => {

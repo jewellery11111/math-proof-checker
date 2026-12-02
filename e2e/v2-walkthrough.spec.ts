@@ -70,7 +70,9 @@ test('例 2 全程 UI 走查：构造 → 命题 → 判断（真 z3 判绿+CAD�
   await page.getByTestId('theorem-select').selectOption({ label: '闭区间套定理' });
   await page.getByLabel('参数').fill('ints Iₙ');
   await page.getByLabel('输出变量').fill('a');
-  await page.getByLabel('前提命题').selectOption('N');
+  // 函数型前提已是复选多选（终审 Important #1）：勾选序即 premises 数组序，本步单前提 N；
+  // exact 防止子串命中 Iₙ.init 的「init」
+  await page.getByRole('checkbox', { name: 'N', exact: true }).check();
   await submit();
   await expect(propItem(page, 'a.r').locator('.dot-green')).toBeVisible({ timeout: 30_000 });
 
