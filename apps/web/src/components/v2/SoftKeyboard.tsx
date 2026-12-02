@@ -9,12 +9,24 @@ export const SOFT_KEYS: string[][] = [
   ['(', ')', '|', 'abs(', 'ℕ', 'ℚ', 'ℤ', 'ℝ', 'ℝ⁺', 'ℚ⁺', 'ℕ*', '∅', '∞', '→'],
 ];
 
+// 可安全持有 selection 的 input 类型（WHATWG text field selection API 的全部适用态）。
+// checkbox/radio/file/number/email 等的 selectionStart 为 null：强写 value 会损坏控件、
+// setSelectionRange 直接抛 InvalidStateError（审查 round 1 Important），故只认这五种
+const SELECTABLE_INPUT_TYPES: ReadonlySet<string> = new Set(['text', 'search', 'url', 'tel', 'password']);
+
+function isTextTarget(el: HTMLInputElement | HTMLTextAreaElement): boolean {
+  return el instanceof HTMLTextAreaElement
+    || (el instanceof HTMLInputElement && SELECTABLE_INPUT_TYPES.has(el.type));
+}
+
 export function SoftKeyboard(): JSX.Element {
   // 最近聚焦的 input/textarea。用 ref 而非 state：插入是纯 DOM 操作，记录无需触发重渲染
   const latest = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
-    // focusin 会冒泡（focus 不冒泡），document 级一处监听即可覆盖全页所有输入框
+    // focusin 会冒泡（focus 不冒泡），document 级一处监听即可覆盖全页所有输入框。
+    // 记录一切 input/textarea（而非只在记录时过滤文本类）：焦点移到 checkbox 等非文本控件时，
+    // 「最近插入目标」必须随之失效——否则用户已离开编辑位后，按键会把符号误插进旧文本框
     const onFocusin = (e: FocusEvent): void => {
       const t = e.target;
       if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) latest.current = t;
@@ -26,7 +38,9 @@ export function SoftKeyboard(): JSX.Element {
 
   const insert = (sym: string): void => {
     const el = latest.current;
-    if (el === null) return;
+    // 焦点在非文本控件（checkbox/radio/file/number…）或尚无任何聚焦时：无害 no-op，
+    // 不写 value、不动 selection（审查 round 1 测试⑦⑧钉死此语义）
+    if (el === null || !isTextTarget(el)) return;
     const start = el.selectionStart ?? el.value.length;
     const end = el.selectionEnd ?? start;
     // 受控组件不能直接写 value（会被 React 按旧 state 重渲染覆盖）——须经原型原生 setter 赋值

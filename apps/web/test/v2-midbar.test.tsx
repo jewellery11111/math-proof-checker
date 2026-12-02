@@ -70,6 +70,40 @@ describe('SoftKeyboard', () => {
     fireEvent.click(screen.getByTestId('soft-key-∀'));
     expect(ta.value).toBe('∀x>2');
   });
+
+  // 审查 round 1 Important：checkbox/radio 等非文本控件不支持 selection API，
+  // 软键盘若把它们当插入目标会写坏 value 且 setSelectionRange 抛 InvalidStateError
+  it('⑦焦点在 checkbox（此前无文本框聚焦）时点软键为无害 no-op：不抛异常、checkbox 值不变', () => {
+    render(
+      <>
+        <textarea data-testid="ta3" />
+        <input type="checkbox" data-testid="cb1" />
+        <SoftKeyboard />
+      </>,
+    );
+    const cb = screen.getByTestId('cb1') as HTMLInputElement;
+    cb.focus(); // 此前 textarea 从未聚焦——唯一被记录的目标就是这个 checkbox
+    expect(() => fireEvent.click(screen.getByTestId('soft-key-∀'))).not.toThrow();
+    expect(cb.value).toBe('on'); // checkbox 的 value 属性不被改写（HTML 默认 'on'）
+    expect(cb.checked).toBe(false);
+    expect((screen.getByTestId('ta3') as HTMLTextAreaElement).value).toBe('');
+  });
+
+  it('⑧先 textarea 后 checkbox：焦点已离开编辑位，软键整体 no-op、旧 textarea 不被误插', () => {
+    render(
+      <>
+        <textarea data-testid="ta4" />
+        <input type="checkbox" data-testid="cb2" />
+        <SoftKeyboard />
+      </>,
+    );
+    const ta = screen.getByTestId('ta4') as HTMLTextAreaElement;
+    ta.focus();
+    screen.getByTestId('cb2').focus(); // 最近聚焦目标变为非文本控件 → 插入目标随之失效
+    expect(() => fireEvent.click(screen.getByTestId('soft-key-∀'))).not.toThrow();
+    expect(ta.value).toBe(''); // 不向用户已离开的 textarea 误插
+    expect((screen.getByTestId('cb2') as HTMLInputElement).value).toBe('on');
+  });
 });
 
 describe('StepForm', () => {
