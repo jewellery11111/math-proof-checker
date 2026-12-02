@@ -1,8 +1,9 @@
 // API 路由（计划 Task 18）：无状态检查服务 + 学生视图下发
 // v2 路由（计划 Task 3）：命题账本三路由 + LedgerState 形状/白名单校验 + 宿主调用超时兜底
-import type { FastifyInstance } from 'fastify';
+// v2 实验台两路由（计划 ③b Task 4）：GET /api/v2/lab（全定理 cfg）+ POST /api/v2/lab/check
+import type { FastifyInstance, FastifyReply } from 'fastify';
 import { createChecker, stmtToZh, initLedger, THEOREM_FNS } from '@proof/core';
-import type { ProofState, Step, LedgerState, LedgerStep } from '@proof/core';
+import type { ProofState, Step, LedgerConfig, LedgerState, LedgerStep } from '@proof/core';
 import { chapterDefs, EXERCISES, getExercise, studentView } from '@proof/curriculum-real';
 import { listV2Exercises, getV2Exercise } from '@proof/curriculum-real';
 import type { CheckerHost } from './checker-host';
@@ -185,6 +186,33 @@ function ledgerStepShapeOk(step: unknown): step is LedgerStep {
   return isObj(step) && typeof step.kind === 'string';
 }
 
+/**
+ * 宿主调用 + 超时兜底 + 错误→HTTP 映射（/api/v2/check 与 /api/v2/lab/check 共用，Task 4 抽取）：
+ * 协议 ok:false → 502（checker 侧故障）；挂起超时 → 504；其余异常 → 502。
+ * z3 判定全在子进程内跑（宿主串行队列转发），路由层绝不阻塞事件循环
+ */
+async function stepViaHost(
+  reply: FastifyReply,
+  host: CheckerHost,
+  msg: Req,
+  checkTimeoutMs: number,
+): Promise<unknown> {
+  try {
+    const resp = await withTimeout(host.call(msg), checkTimeoutMs);
+    if (!resp.ok) {
+      // 协议级失败（引擎异常等）：checker 侧故障，502
+      return reply.code(502).send({ error: resp.error });
+    }
+    return { ok: true, state: resp.state, feedback: resp.feedback, usedPropIds: resp.usedPropIds };
+  } catch (e) {
+    const detail = e instanceof Error ? e.message : String(e);
+    if (e instanceof CheckerTimeoutError) {
+      return reply.code(504).send({ error: `checker 服务超时：${detail}` });
+    }
+    return reply.code(502).send({ error: `checker 服务不可用：${detail}` });
+  }
+}
+
 // v2 步骤 kind 封闭集（core v2/types.ts LedgerStep 十种）：未知 kind 不能透传给子进程
 // ——引擎不识别会折成协议级失败落 502，边界处就该 400（#1）
 const STEP_KINDS: ReadonlySet<string> = new Set([
@@ -193,11 +221,11 @@ const STEP_KINDS: ReadonlySet<string> = new Set([
 ]);
 
 export interface V2RouteOpts {
-  /** /api/v2/check 宿主调用超时（默认 15s；测试注入更短值） */
+  /** 宿主调用超时（默认 15s；测试注入更短值）——/api/v2/check 与 /api/v2/lab/check 共用 */
   checkTimeoutMs?: number;
 }
 
-/** v2 三路由（host 注入：测试传假 host，生产接 Task 2 createCheckerHost()）；v1 路由不受影响 */
+/** v2 路由（题目三路由 + 实验台两路由；host 注入：测试传假 host，生产接 Task 2 createCheckerHost()）；v1 路由不受影响 */
 export function registerV2Routes(app: FastifyInstance, host: CheckerHost, opts: V2RouteOpts = {}): void {
   const checkTimeoutMs = opts.checkTimeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS;
 
@@ -252,19 +280,40 @@ export function registerV2Routes(app: FastifyInstance, host: CheckerHost, opts: 
       return reply.code(400).send({ error: `未知 step 类型：${step.kind}` });
     }
     const msg: Req = { id: String(req.id), op: 'step', state, step };
-    try {
-      const resp = await withTimeout(host.call(msg), checkTimeoutMs);
-      if (!resp.ok) {
-        // 协议级失败（引擎异常等——未知题目已在上判掉）：checker 侧故障，502
-        return reply.code(502).send({ error: resp.error });
-      }
-      return { ok: true, state: resp.state, feedback: resp.feedback, usedPropIds: resp.usedPropIds };
-    } catch (e) {
-      const detail = e instanceof Error ? e.message : String(e);
-      if (e instanceof CheckerTimeoutError) {
-        return reply.code(504).send({ error: `checker 服务超时：${detail}` });
-      }
-      return reply.code(502).send({ error: `checker 服务不可用：${detail}` });
+    return stepViaHost(reply, host, msg, checkTimeoutMs);
+  });
+
+  // —— 实验台两路由（计划 ③b Task 4，spec §9：全部定理默认可用、无题目语义）——
+
+  // 全定理开放 cfg：白名单 = THEOREM_FNS 注册表全 id；条件/结论组为空——实验台无证毕目标
+  const LAB_CFG: LedgerConfig = {
+    conditionGroups: [],
+    conclusionGroups: [],
+    allowedTheoremFns: Object.keys(THEOREM_FNS),
+  };
+
+  app.get('/api/v2/lab', async () => {
+    return { cfg: LAB_CFG, initialState: initLedger(LAB_CFG) };
+  });
+
+  app.post('/api/v2/lab/check', async (req, reply) => {
+    const body = req.body as { state?: unknown; step?: unknown } | undefined;
+    if (!ledgerStateShapeOk(body?.state)) {
+      return reply.code(400).send({ error: 'state 结构非法' });
     }
+    const state = body.state as LedgerState;
+    // cfg 硬化（与 /api/v2/check 的题库覆写同哲学）：state.cfg 可伪造，一律以服务端
+    // 全定理 lab cfg 覆写——实验台没有可越界的白名单，引擎与审计只信服务端数据
+    state.cfg = LAB_CFG;
+    if (!ledgerStepShapeOk(body?.step)) {
+      return reply.code(400).send({ error: 'step 结构非法' });
+    }
+    const step = body.step as LedgerStep;
+    // kind 封闭集：未知 kind 透传子进程会折成协议级失败（502），边界处直接 400（#1 同源）
+    if (!STEP_KINDS.has(step.kind)) {
+      return reply.code(400).send({ error: `未知 step 类型：${step.kind}` });
+    }
+    const msg: Req = { id: String(req.id), op: 'step', state, step };
+    return stepViaHost(reply, host, msg, checkTimeoutMs);
   });
 }

@@ -92,6 +92,46 @@ describe('v2Reducer', () => {
       expect(s.steps).toEqual([]);
     }
   });
+  it('⑥labStepChecked 成功且 state 非空 → 推进 lab 账本并记录步骤（Task 4 新动作）', () => {
+    const labView: LabView = { cfg: CFG, initialState: initLedger(CFG) };
+    const lab = v2Reducer(initialV2State(), { type: 'openLab', view: labView });
+    const s = v2Reducer(lab, {
+      type: 'labStepChecked', step: { kind: 'decl', text: 'lem P1 = n>0' }, result: okDecl,
+    });
+    if (s.phase !== 'lab') throw new Error('not lab');
+    expect(s.ledger).toEqual(okDecl.state);
+    expect(s.steps).toHaveLength(1);
+    expect(s.steps[0]!.step.kind).toBe('decl');
+    expect(s.steps[0]!.feedback[0]!.code).toBe('OK_STEP');
+  });
+  it('⑦labStepChecked 失败 / state=null → lab 保留现场仅记步骤', () => {
+    const labView: LabView = { cfg: CFG, initialState: initLedger(CFG) };
+    const lab = v2Reducer(initialV2State(), { type: 'openLab', view: labView });
+    const fail = v2Reducer(lab, {
+      type: 'labStepChecked', step: { kind: 'decl', text: 'lem P1 = n>0' }, result: badDecl,
+    });
+    if (fail.phase !== 'lab') throw new Error('not lab');
+    expect(fail.ledger).toEqual(labView.initialState); // 失败不回滚推进
+    expect(fail.steps).toHaveLength(1);
+    const noState = v2Reducer(lab, {
+      type: 'labStepChecked', step: { kind: 'qed' }, result: okNoState,
+    });
+    if (noState.phase !== 'lab') throw new Error('not lab');
+    expect(noState.ledger).toEqual(labView.initialState);
+    expect(noState.steps).toHaveLength(1);
+  });
+  it('⑧submitFailed 对 lab 态同样保留现场（work/lab 同哲学；openLab 重开时清除）', () => {
+    const labView: LabView = { cfg: CFG, initialState: initLedger(CFG) };
+    const lab = v2Reducer(initialV2State(), { type: 'openLab', view: labView });
+    const s = v2Reducer(lab, { type: 'submitFailed', message: '服务器通信失败' });
+    if (s.phase !== 'lab') throw new Error('not lab');
+    expect(s.submitError).toBe('服务器通信失败');
+    expect(s.ledger).toEqual(labView.initialState); // 现场保留
+    // 重新进入实验台：submitError 清零
+    const reopened = v2Reducer(s, { type: 'openLab', view: labView });
+    if (reopened.phase !== 'lab') throw new Error('not lab');
+    expect(reopened.submitError).toBeUndefined();
+  });
   it('qed 步成功且 ledger 推进 → qedDone=true', () => {
     const qedResult: V2CheckResult = {
       ok: true, state: view.initialState,

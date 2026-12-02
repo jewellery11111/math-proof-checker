@@ -104,11 +104,14 @@ export function draftToStep(draft: StepDraft): LedgerStep {
   }
 }
 
-export function StepForm({ sentence, propNames, theoremOptions, branchOpen, onSubmit }: {
+export function StepForm({ sentence, propNames, theoremOptions, branchOpen, showQed = true, onSubmit }: {
   sentence: string;                                     // 初始/外部复位句式（中文标签）
   propNames: string[];                                  // 现有命题名（灰/黄/蓝/绿全列，UI 不做语义过滤）
   theoremOptions: Array<{ id: string; zhName: string; judged: boolean }>;
   branchOpen: boolean;
+  /** 实验台以「回到主页」替换「证毕」（spec §9）：false 时证毕按钮与下拉「证毕」句式都不渲染；
+   * 缺省 true 保持解题页行为（Task 4 新增可选参，旧调用零改动） */
+  showQed?: boolean;
   onSubmit(draft: StepDraft): void;
 }): JSX.Element {
   // 句式：父组件传 sentence 作初始/复位值（如提交成功后清空），用户改动走内部 state
@@ -228,12 +231,14 @@ export function StepForm({ sentence, propNames, theoremOptions, branchOpen, onSu
           {/* testid 拼写 sentense 为计划 e2e 已按此写的选择器契约，勿「纠正」 */}
           <select data-testid="sentense-select" value={picked} onChange={(e) => { setPicked(e.target.value); resetFields(); }}>
             <option value="">— 选择句式 —</option>
-            {SENTENCES.map((s) => <option key={s.kind} value={s.label}>{s.label}</option>)}
+            {/* 实验台无证毕语义（spec §9）：下拉的「证毕」句式与按钮同规则隐藏 */}
+            {SENTENCES.filter((s) => showQed || s.kind !== 'qed').map((s) => <option key={s.kind} value={s.label}>{s.label}</option>)}
           </select>
         </label>
 
-        {/* spec §9 中栏「证毕！！」按钮：反证分枝未开时在场；点击直接提交 qed 草稿 */}
-        {!branchOpen && (
+        {/* spec §9 中栏「证毕！！」按钮：反证分枝未开时在场；点击直接提交 qed 草稿。
+            实验台（showQed=false）不渲染——其无证毕语义，主页按钮由 LabPage 自行提供 */}
+        {!branchOpen && showQed && (
           <button type="button" className="v2-qed-btn" data-testid="qed-btn" onClick={() => onSubmit({ kind: 'qed' })}>证毕！！</button>
         )}
         {/* spec §9：分枝激活时中栏出现「放弃反证」；分枝内命题与激活变量的作废由引擎裁决 */}

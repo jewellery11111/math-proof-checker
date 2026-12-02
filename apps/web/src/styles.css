@@ -5,3 +5,82 @@
 .error-text { color: #b00020; }
 .pick-list { list-style: none; padding: 0; }
 .pick-btn { width: 100%; text-align: left; padding: 10px; margin: 4px 0; cursor: pointer; }
+
+/* ===================== v2（计划 ③b Task 4）：主界面 / 三栏解题页 / 实验台 ===================== */
+
+/* 主界面顶栏：标题 + 右上按钮组（spec §9：实验台 + 录入题目空按钮） */
+.v2-home-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.v2-home-actions { display: flex; gap: 8px; }
+.v2-lab-btn { padding: 8px 14px; cursor: pointer; }
+.v2-entry-btn { padding: 8px 14px; }
+.v2-entry-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* 三栏 grid（spec §9 解题页）：左 280 / 中自适应 / 右 320；窄屏单列堆叠（教育工具，简洁优先） */
+.v2-three-col { display: grid; grid-template-columns: 280px minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
+@media (max-width: 960px) { .v2-three-col { grid-template-columns: 1fr; } }
+
+/* —— 左栏（题干 / 可用定理折叠 / 现有变量；实验台只有变量段）—— */
+.v2-left section { margin-bottom: 14px; }
+.v2-left h3 { margin: 4px 0 6px; font-size: 15px; }
+.v2-theorem-details summary { cursor: pointer; }
+.v2-theorem-list, .v2-var-list { margin: 4px 0; padding-left: 18px; font-size: 13px; }
+.v2-var-item { margin: 3px 0; word-break: break-all; }
+.v2-var-inactive { font-size: 12px; }
+
+/* —— 中栏（步骤区 + 表单 + 软键盘）—— */
+.v2-mid { display: flex; flex-direction: column; gap: 10px; }
+.v2-mid-bar { display: flex; }
+.v2-back-btn, .v2-home-btn { cursor: pointer; padding: 6px 10px; }
+.v2-done-banner { background: #e6f4ea; color: #1b5e20; border: 1px solid #1b5e20; border-radius: 6px; padding: 10px 12px; font-weight: 600; }
+
+/* 步骤区：只显示未报错的句，超高出滚动条（spec §9「滚动」） */
+.v2-steps { max-height: 240px; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
+.v2-step-item { display: flex; gap: 8px; padding: 3px 0; border-bottom: 1px dashed #e0e0e0; font-size: 14px; }
+.v2-step-no { flex: none; min-width: 22px; text-align: right; color: #888; }
+.v2-step-text { word-break: break-all; }
+
+/* 句式表单（Task 3 StepForm 的类名落样式） */
+.v2-step-form { display: flex; flex-direction: column; gap: 8px; border: 1px solid #ddd; border-radius: 6px; padding: 10px 12px; }
+.v2-sentence-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.v2-sentence-row label { display: flex; align-items: center; gap: 6px; }
+.v2-fields { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-end; }
+.v2-fields label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+.v2-fields input, .v2-fields textarea, .v2-fields select { min-width: 160px; font: inherit; padding: 4px 6px; }
+.v2-fields textarea { min-height: 54px; }
+.v2-fields fieldset { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 0; }
+.v2-qed-btn { padding: 6px 14px; cursor: pointer; background: #1b5e20; color: #fff; border: none; border-radius: 4px; }
+.v2-abort-btn { padding: 6px 14px; cursor: pointer; background: #b00020; color: #fff; border: none; border-radius: 4px; }
+.v2-submit-btn { align-self: flex-start; padding: 6px 14px; cursor: pointer; }
+
+/* 软键盘：恰好两行按键（spec §3.1 判定子集） */
+.v2-soft-keyboard { display: flex; flex-direction: column; gap: 6px; }
+.v2-soft-row { display: flex; flex-wrap: wrap; gap: 4px; }
+.v2-soft-key { min-width: 34px; padding: 4px 6px; cursor: pointer; font-family: ui-monospace, monospace; }
+
+/* —— 右栏（报错区 / 现有命题 / 命题关系；报错区滚动为 spec §9 明确要求）—— */
+.v2-right section { margin-bottom: 14px; }
+.v2-right h3 { margin: 4px 0 6px; font-size: 15px; }
+.v2-error-list { max-height: 220px; overflow-y: auto; margin: 0; padding-left: 18px; font-size: 13px; }
+.v2-prop-list { max-height: 260px; overflow-y: auto; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.v2-prop-item { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 3px 0; border-bottom: 1px dashed #eee; }
+.v2-prop-name { font-weight: 600; }
+.v2-prop-badge { background: #eee; border-radius: 3px; padding: 0 4px; font-size: 11px; }
+.v2-prop-formula { word-break: break-all; }
+.v2-edge-list { max-height: 140px; overflow-y: auto; margin: 0; padding-left: 18px; font-size: 13px; }
+.v2-edge-item { margin: 3px 0; word-break: break-all; }
+
+/* 色点（spec §5 四色）；颜色语义的文本替代由组件的 aria-label 提供 */
+.dot-green, .dot-yellow, .dot-blue, .dot-gray {
+  display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 50%;
+}
+.dot-green { background: #2e7d32; }
+.dot-yellow { background: #f9a825; }
+.dot-blue { background: #1565c0; }
+.dot-gray { background: #9e9e9e; }
+
+/* 报错分级（item 级 fb-*：v2 报错区按 severity 逐条着色）。
+   fb-ok 是 v1 FeedbackPanel 聚合级既有类名（此前无样式），按成功语义一并着色对齐 */
+.fb-error { color: #b00020; }
+.fb-warning { color: #b26a00; }
+.fb-info { color: #555; }
+.fb-success, .fb-ok { color: #1b5e20; }

@@ -46,7 +46,7 @@ export function fetchV2Exercise(id: string): Promise<V2ExerciseView> {
   return fetch(`/api/v2/exercises/${encodeURIComponent(id)}`).then((r) => json<V2ExerciseView>(r));
 }
 
-// 服务端路由由后续任务补（lab 入口在 Task 5 接线）：在此之前调用会 404，由上层折成 error 态
+// 实验台入口（路由由 Task 4 在 server 侧补齐：GET /api/v2/lab → 全定理 cfg + 初态）
 export function fetchV2Lab(): Promise<LabView> {
   return fetch('/api/v2/lab').then((r) => json<LabView>(r));
 }
@@ -63,7 +63,7 @@ export function postV2Check(body: {
   }).then((r) => json<V2CheckResult>(r));
 }
 
-// lab 无 exerciseId（cfg 由 state 自带）；URL 按与 /api/v2/check 对称的 /api/v2/lab/check 预留
+// lab 无 exerciseId（cfg 由 state 自带）；与 /api/v2/check 同形，服务端一律以全定理 lab cfg 覆写
 export function postV2LabCheck(body: { state: LedgerState; step: LedgerStep }): Promise<V2CheckResult> {
   return fetch('/api/v2/lab/check', {
     method: 'POST',
