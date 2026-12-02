@@ -1,0 +1,355 @@
+// v2 中栏表单（计划 ③b Task 3 / Review Focus #2）：九句式分发 + StepDraft 产出 + draftToStep 组装
+// 前端零判定逻辑：本地只做必填校验与文本组装，一切成败以服务器 feedback 为准（spec §9）
+import { useEffect, useState } from 'react';
+import type { LedgerStep } from '@proof/core';
+import { SORT_WORDS } from '@proof/core';
+
+export type StepDraft =
+  | { kind: 'decl'; name: string; decls: string; formula: string }
+  | { kind: 'construct'; typeWord: string; name: string; init?: string; cond?: string }
+  | { kind: 'judge'; premises: string[]; conclusion: string }
+  | { kind: 'translate'; conclusion: string }
+  | { kind: 'refute'; target: string; negate: string; inlineDecl?: string }
+  | { kind: 'contradiction'; left: string; right: string; qed: string }
+  | { kind: 'notice'; prop: string }
+  | { kind: 'theoremFn'; fn: string; args: string; outVar?: string; premiseId?: string; conclusionId?: string }
+  | { kind: 'qed' } | { kind: 'abortRefutation' };
+
+// 下拉九项 = 九种语句的表单句式（kind ↔ 简报 StepDraft 集合一一对应）；
+// 「放弃反证」是分枝期中栏按钮而非句式（spec §9），不在下拉里，由 branchOpen 控制显隐
+type SentenceKind = Exclude<StepDraft['kind'], 'abortRefutation'>;
+const SENTENCES: Array<{ label: string; kind: SentenceKind }> = [
+  { label: '命题声明', kind: 'decl' },
+  { label: '构造', kind: 'construct' },
+  { label: '判断', kind: 'judge' },
+  { label: '翻译-直译', kind: 'translate' },
+  { label: '翻译-反证', kind: 'refute' },
+  { label: '矛盾', kind: 'contradiction' },
+  { label: '注意', kind: 'notice' },
+  { label: '定理函数', kind: 'theoremFn' },
+  { label: '证毕', kind: 'qed' },
+];
+
+// 构造语句类型词下拉：直接取解析器 SORT_WORDS 的键，避免两份清单漂移；
+// 同排序的别名（ℝ⁺/ℝ+ 等）只留先出现的规范写法，供学生选的不重复
+const TYPE_WORDS: string[] = Object.keys(SORT_WORDS).filter(
+  (w, i, all) => all.findIndex((o) => SORT_WORDS[o] === SORT_WORDS[w]) === i,
+);
+
+// 定理函数参数按「顶层」逗号拆分（括号内的逗号不拆）——LedgerStep.args 是 string[]，
+// 而表单侧学生按习惯填一段文本（如 set ℕ 或 set ℕ, seq aₙ）
+function splitArgs(text: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (const ch of text.trim()) {
+    if (ch === '(' || ch === '（' || ch === '[') depth++;
+    if (ch === ')' || ch === '）' || ch === ']') depth--;
+    if (ch === ',' && depth === 0) {
+      const t = cur.trim();
+      if (t !== '') out.push(t);
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  const t = cur.trim();
+  if (t !== '') out.push(t);
+  return out;
+}
+
+// 组装规则（简报逐条）：draft → postV2Check 的 LedgerStep 由本函数生成，Task 4 WorkPage 直接消费
+export function draftToStep(draft: StepDraft): LedgerStep {
+  switch (draft.kind) {
+    case 'decl': {
+      // 命题：lem 名 = (声明组) 公式——声明组按行拆再以 ', ' 连接；无声明组省略括号段
+      const rows = draft.decls.split('\n').map((s) => s.trim()).filter((s) => s !== '');
+      const decls = rows.length > 0 ? `(${rows.join(', ')}) ` : '';
+      return { kind: 'decl', text: `lem ${draft.name} = ${decls}${draft.formula}` };
+    }
+    case 'construct': {
+      // 构造：类型词名[=初值][∈条件]。简报组装规则里的 * 前缀未承载：StepDraft 接口无 star
+      // 字段，且引擎 parseConstructStep 对构造语句的 * 只剥离不使用，故组装不含 *（取舍存档）
+      const text = `${draft.typeWord}${draft.name}`
+        + `${draft.init ? '=' + draft.init : ''}`
+        + `${draft.cond ? '∈' + draft.cond : ''}`;
+      return { kind: 'construct', text };
+    }
+    case 'judge':
+      // 判断：结构化步骤，premises 即勾选序（Review Focus #2 由测试③钉死）
+      return { kind: 'judge', premises: draft.premises, conclusion: draft.conclusion };
+    case 'translate':
+      return { kind: 'translate', conclusion: draft.conclusion };
+    case 'refute':
+      return draft.inlineDecl
+        ? { kind: 'refute', target: draft.target, negate: draft.negate, inlineDecl: draft.inlineDecl }
+        : { kind: 'refute', target: draft.target, negate: draft.negate };
+    case 'contradiction':
+      return { kind: 'contradiction', left: draft.left, right: draft.right, qed: draft.qed };
+    case 'notice':
+      return { kind: 'notice', prop: draft.prop };
+    case 'theoremFn': {
+      // 定理函数：函数型必填 outVar+premises；判定型填 conclusion+premise（premises 单元素）。
+      // 判型以 conclusionId 在场为准（表单只按选项 judged 标记渲染，引擎再以 registry 复核）
+      const premises = draft.premiseId ? [draft.premiseId] : [];
+      const args = splitArgs(draft.args);
+      return draft.conclusionId
+        ? { kind: 'theoremFn', fn: draft.fn, args, outVar: '', premises, conclusion: draft.conclusionId }
+        : { kind: 'theoremFn', fn: draft.fn, args, outVar: draft.outVar ?? '', premises };
+    }
+    case 'qed':
+      return { kind: 'qed' };
+    case 'abortRefutation':
+      return { kind: 'abortRefutation' };
+  }
+}
+
+export function StepForm({ sentence, propNames, theoremOptions, branchOpen, onSubmit }: {
+  sentence: string;                                     // 初始/外部复位句式（中文标签）
+  propNames: string[];                                  // 现有命题名（灰/黄/蓝/绿全列，UI 不做语义过滤）
+  theoremOptions: Array<{ id: string; zhName: string; judged: boolean }>;
+  branchOpen: boolean;
+  onSubmit(draft: StepDraft): void;
+}): JSX.Element {
+  // 句式：父组件传 sentence 作初始/复位值（如提交成功后清空），用户改动走内部 state
+  const [picked, setPicked] = useState(sentence);
+  const [vals, setVals] = useState<Record<string, string>>({});
+  const [premises, setPremises] = useState<string[]>([]); // 判断句式：勾选序即前提序
+  const [missing, setMissing] = useState<string[]>([]);   // 必填校验缺失项标签
+
+  // 父组件改 sentence 时整体复位（换句式清空现场，防上一句式的残留值混入组装）
+  useEffect(() => {
+    setPicked(sentence);
+    setVals({});
+    setPremises([]);
+    setMissing([]);
+  }, [sentence]);
+
+  const kind = SENTENCES.find((s) => s.label === picked)?.kind;
+  // 定理函数分叉只看下拉选项的 judged 标记（前端零判定：判型的 registry 依据在服务端复核）
+  const fnOpt = theoremOptions.find((t) => t.id === vals.fnId);
+  const judged = fnOpt?.judged ?? false;
+
+  const resetFields = (): void => {
+    setVals({});
+    setPremises([]);
+    setMissing([]);
+  };
+
+  const setVal = (key: string, value: string): void => {
+    setVals((v) => ({ ...v, [key]: value }));
+    if (missing.length > 0) setMissing([]);
+  };
+
+  // 命题名下拉（propNames 全列不过滤——灰命题可否引用由服务器判定，UI 只透传）
+  const propSelect = (label: string, key: string): JSX.Element => (
+    <label>
+      {label}
+      <select value={vals[key] ?? ''} onChange={(e) => setVal(key, e.target.value)}>
+        <option value="">— 选择 —</option>
+        {propNames.map((p) => <option key={p} value={p}>{p}</option>)}
+      </select>
+    </label>
+  );
+
+  const text = (label: string, key: string, placeholder = ''): JSX.Element => (
+    <label>
+      {label}
+      <input value={vals[key] ?? ''} onChange={(e) => setVal(key, e.target.value)} placeholder={placeholder} />
+    </label>
+  );
+
+  const area = (label: string, key: string, placeholder = ''): JSX.Element => (
+    <label>
+      {label}
+      <textarea value={vals[key] ?? ''} onChange={(e) => setVal(key, e.target.value)} placeholder={placeholder} />
+    </label>
+  );
+
+  // 必填清单：标签与界面一致，缺失以标签列表提示；仅形状校验，无任何语义判断
+  const requiredPairs = (): Array<[string, string]> => {
+    switch (kind) {
+      case 'decl': return [['命题名', vals.declName ?? ''], ['公式', vals.declFormula ?? '']];
+      case 'construct': return [['类型词', vals.cType ?? ''], ['变量名', vals.cName ?? '']];
+      case 'judge': return [['前提', premises.length > 0 ? '1' : ''], ['结论', vals.jConclusion ?? '']];
+      case 'translate': return [['结论', vals.tConclusion ?? '']];
+      case 'refute': return [['目标', vals.rTarget ?? ''], ['反设命题', vals.rNegate ?? '']];
+      case 'contradiction': return [['左方', vals.kLeft ?? ''], ['右方', vals.kRight ?? ''], ['结论', vals.kQed ?? '']];
+      case 'notice': return [['命题', vals.nProp ?? '']];
+      case 'theoremFn':
+        return judged
+          ? [['定理', vals.fnId ?? ''], ['结论', vals.fnConclusion ?? ''], ['前提命题', vals.fnPremise ?? '']]
+          : [['定理', vals.fnId ?? ''], ['参数', vals.fnArgs ?? ''], ['输出变量', vals.fnOutVar ?? ''], ['前提命题', vals.fnPremise ?? '']];
+      default: return []; // 证毕无需字段；未选句式在 submit 单独拦截
+    }
+  };
+
+  const submit = (): void => {
+    if (kind === undefined) { setMissing(['句式']); return; }
+    const miss = requiredPairs().filter(([, v]) => v.trim() === '').map(([l]) => l);
+    if (miss.length > 0) { setMissing(miss); return; }
+    onSubmit(buildDraft(kind));
+  };
+
+  function buildDraft(k: SentenceKind): StepDraft {
+    switch (k) {
+      case 'decl': return { kind: 'decl', name: vals.declName!, decls: vals.declDecls ?? '', formula: vals.declFormula! };
+      case 'construct':
+        return {
+          kind: 'construct', typeWord: vals.cType!, name: vals.cName!,
+          ...(vals.cInit ? { init: vals.cInit } : {}),
+          ...(vals.cCond ? { cond: vals.cCond } : {}),
+        };
+      case 'judge': return { kind: 'judge', premises, conclusion: vals.jConclusion! };
+      case 'translate': return { kind: 'translate', conclusion: vals.tConclusion! };
+      case 'refute':
+        return {
+          kind: 'refute', target: vals.rTarget!, negate: vals.rNegate!,
+          ...(vals.rInline ? { inlineDecl: vals.rInline } : {}),
+        };
+      case 'contradiction': return { kind: 'contradiction', left: vals.kLeft!, right: vals.kRight!, qed: vals.kQed! };
+      case 'notice': return { kind: 'notice', prop: vals.nProp! };
+      case 'theoremFn':
+        return {
+          kind: 'theoremFn', fn: vals.fnId!, args: vals.fnArgs ?? '',
+          ...(!judged && vals.fnOutVar ? { outVar: vals.fnOutVar } : {}),
+          ...(vals.fnPremise ? { premiseId: vals.fnPremise } : {}),
+          ...(judged && vals.fnConclusion ? { conclusionId: vals.fnConclusion } : {}),
+        };
+      case 'qed': return { kind: 'qed' };
+    }
+  }
+
+  return (
+    <section className="v2-step-form">
+      <div className="v2-sentence-row">
+        <label>
+          句式
+          {/* testid 拼写 sentense 为计划 e2e 已按此写的选择器契约，勿「纠正」 */}
+          <select data-testid="sentense-select" value={picked} onChange={(e) => { setPicked(e.target.value); resetFields(); }}>
+            <option value="">— 选择句式 —</option>
+            {SENTENCES.map((s) => <option key={s.kind} value={s.label}>{s.label}</option>)}
+          </select>
+        </label>
+
+        {/* spec §9 中栏「证毕！！」按钮：反证分枝未开时在场；点击直接提交 qed 草稿 */}
+        {!branchOpen && (
+          <button type="button" className="v2-qed-btn" data-testid="qed-btn" onClick={() => onSubmit({ kind: 'qed' })}>证毕！！</button>
+        )}
+        {/* spec §9：分枝激活时中栏出现「放弃反证」；分枝内命题与激活变量的作废由引擎裁决 */}
+        {branchOpen && (
+          <button type="button" className="v2-abort-btn" data-testid="abort-btn" onClick={() => onSubmit({ kind: 'abortRefutation' })}>放弃反证</button>
+        )}
+      </div>
+
+      {kind === 'decl' && (
+        <div className="v2-fields">
+          {text('命题名', 'declName', 'T')}
+          {area('声明组', 'declDecls', 'ℝ *x0（多条声明每行一条）')}
+          {text('公式', 'declFormula', '∀ℕ n, x0≥n')}
+        </div>
+      )}
+
+      {kind === 'construct' && (
+        <div className="v2-fields">
+          <label>
+            类型词
+            <select value={vals.cType ?? ''} onChange={(e) => setVal('cType', e.target.value)}>
+              <option value="">— 选择 —</option>
+              {TYPE_WORDS.map((w) => <option key={w} value={w}>{w}</option>)}
+            </select>
+          </label>
+          {text('变量名', 'cName', 'Iₙ')}
+          {text('初值(=)', 'cInit', '可选：[0,1/n]')}
+          {text('条件(∈)', 'cCond', '可选： ℕ')}
+        </div>
+      )}
+
+      {kind === 'judge' && (
+        <div className="v2-fields">
+          {/* 前提用复选框而非下拉：勾选顺序即 premises 顺序（简报组装规则） */}
+          <fieldset>
+            <legend>前提（按勾选顺序计入）</legend>
+            {propNames.map((p) => (
+              <label key={p}>
+                <input
+                  type="checkbox"
+                  checked={premises.includes(p)}
+                  onChange={(e) => {
+                    setPremises(e.target.checked ? [...premises, p] : premises.filter((x) => x !== p));
+                    if (missing.length > 0) setMissing([]);
+                  }}
+                />
+                {p}
+              </label>
+            ))}
+          </fieldset>
+          {propSelect('结论', 'jConclusion')}
+        </div>
+      )}
+
+      {kind === 'translate' && (
+        <div className="v2-fields">
+          {propSelect('结论', 'tConclusion')}
+        </div>
+      )}
+
+      {kind === 'refute' && (
+        <div className="v2-fields">
+          {propSelect('目标', 'rTarget')}
+          {/* 反设命题用文本框：可为已有命题名，也可为内联声明的新命题名（配下方内联声明） */}
+          {text('反设命题', 'rNegate', 'S')}
+          {area('内联声明', 'rInline', '可选：lem S = (ℝ x) x≤0')}
+        </div>
+      )}
+
+      {kind === 'contradiction' && (
+        <div className="v2-fields">
+          {propSelect('左方', 'kLeft')}
+          {propSelect('右方', 'kRight')}
+          {propSelect('结论', 'kQed')}
+        </div>
+      )}
+
+      {kind === 'notice' && (
+        <div className="v2-fields">
+          {propSelect('命题', 'nProp')}
+        </div>
+      )}
+
+      {kind === 'theoremFn' && (
+        <div className="v2-fields">
+          <label>
+            定理
+            <select value={vals.fnId ?? ''} onChange={(e) => setVal('fnId', e.target.value)}>
+              <option value="">— 选择定理 —</option>
+              {theoremOptions.map((t) => <option key={t.id} value={t.id}>{t.zhName}</option>)}
+            </select>
+          </label>
+          {/* judged 标记分叉（Review Focus #2 测试⑤钉死）：判定型结论/前提；函数型参数/输出变量+前提 */}
+          {fnOpt === undefined ? (
+            <p className="muted">请先选择定理。</p>
+          ) : judged ? (
+            <>
+              {propSelect('结论', 'fnConclusion')}
+              {propSelect('前提命题', 'fnPremise')}
+            </>
+          ) : (
+            <>
+              {text('参数', 'fnArgs', 'set ℕ / ints Iₙ（多个参数用逗号隔开）')}
+              {text('输出变量', 'fnOutVar', 'a')}
+              {propSelect('前提命题', 'fnPremise')}
+            </>
+          )}
+        </div>
+      )}
+
+      {kind === 'qed' && <p className="muted">证毕：直接提交，审计条件关与结论关（spec §6.8）。</p>}
+
+      {kind !== undefined && (
+        <button type="button" className="v2-submit-btn" data-testid="step-form-submit" onClick={submit}>提交本句</button>
+      )}
+      {missing.length > 0 && <p className="error-text">请先填写：{missing.join('、')}</p>}
+    </section>
+  );
+}
