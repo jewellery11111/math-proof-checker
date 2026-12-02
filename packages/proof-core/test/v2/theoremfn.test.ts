@@ -4,7 +4,7 @@ import { applyDecl, applyConstruct } from '../../src/v2/decl';
 import { applyNotice } from '../../src/v2/notice';
 import { applyTheoremFn, applyJudgedFn } from '../../src/v2/theoremfn';
 import { setColor, activateVar } from '../../src/v2/ledger';
-import { atom, vr, num, fa, ex, ge, le, gt, eqS, andS } from '../../src/statement';
+import { atom, vr, num, fa, ex, ge, le, gt, eqS, andS, imp } from '../../src/statement';
 import { substStmt } from '../../src/matcher';
 import type { Term } from '../../src/types';
 
@@ -96,6 +96,38 @@ describe('applyTheoremFn 四道关卡', () => {
     expect(r.state!.props['s.p']!.color).toBe('blue');
     expect(r.state!.props['s.r']!.color).toBe('blue');
   });
+  // 兜底构造（审查 Important #1）：条件②（∀n, aₙ≤aₙ₊₁）无任何单条所给命题能独立承载——
+  // F1 的实例化后卫 aₙ∈ℕ 须由 F2 消解（规则 6 守卫递归，经 GUARD_DEPTH_MAX 控深），
+  // F1 单条自检必败、F2 单条不含条件本体，仅 [F1,F2] 并集命中——正是"拼合成立"的兜底路径
+  function fallbackScenario() {
+    let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['mono_bounded'] });
+    st = applyConstruct(st, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st;
+    st = applyConstruct(st, { name: 'aₙ₊₁', sort: 'Seq', kind: 'new' }).state ?? st;
+    st = applyDecl(st, 'F1', [], fa('k', 'Real', imp(
+      atom('in', vr('aₙ', 'Seq'), vr('ℕ', 'RSet')),
+      fa('n', 'Real', imp(atom('in', vr('n', 'Real'), vr('ℕ', 'RSet')), le(vr('aₙ', 'Seq'), vr('aₙ₊₁', 'Seq')))),
+    ))).state ?? st;
+    st = applyDecl(st, 'F2', [], atom('in', vr('aₙ', 'Seq'), vr('ℕ', 'RSet'))).state ?? st;
+    st = applyDecl(st, 'UB', [], ex('M', 'Real', fa('n', 'Nat', le(vr('aₙ', 'Seq'), vr('M', 'Real'))))).state ?? st;
+    st = setColor(st, 'UB', 'blue');  // 条件①（有上界）由蓝 UB 独立承载
+    return st;
+  }
+  it('⑩ 拼合兜底含灰：条件②仅并集承载且池内含灰 → 输出灰', () => {
+    let st = fallbackScenario();
+    st = setColor(st, 'F1', 'gray');
+    st = setColor(st, 'F2', 'yellow');
+    const r = applyTheoremFn(st, noAuditor, 'mono_bounded', ['aₙ'], 'L', ['UB', 'F1', 'F2']);
+    expect(r.ok).toBe(true);
+    expect(r.state!.props['L.r']!.color).toBe('gray');
+  });
+  it('⑪ 拼合兜底全非灰：兜底取全体最高色（UB 蓝 → 输出蓝，保守记强色零回归）', () => {
+    let st = fallbackScenario();
+    st = setColor(st, 'F1', 'yellow');
+    st = setColor(st, 'F2', 'yellow');
+    const r = applyTheoremFn(st, noAuditor, 'mono_bounded', ['aₙ'], 'L', ['UB', 'F1', 'F2']);
+    expect(r.ok).toBe(true);
+    expect(r.state!.props['L.r']!.color).toBe('blue');
+  });
 });
 
 describe('applyJudgedFn 判定型', () => {
@@ -125,12 +157,22 @@ describe('applyJudgedFn 判定型', () => {
     expect(r.feedback[0]!.code).toBe('E2_PRECONDITION_MISSING');
   });
   it('⑨ 灰前提方案（2026-12-02 裁决）：灰前提通过判定，结论保持灰并记边', () => {
+    // 注：P 原本即灰，颜色断言区分不了"保持"与"强制灰"——本用例钉 ok+记边；
+    // 不升不降的色语义由 ⑨b（绿保持）与 ⑨c（黄保持）钉全
     let st = judgedScenario();
     st = setColor(st, 'Q', 'gray');  // 实验台式剥灰：前提未确立
     const r = applyJudgedFn(st, noAuditor, 'conv_bounded', 'P', 'Q', ['aₙ']);
     expect(r.ok).toBe(true);
     expect(r.state!.props['P']!.color).toBe('gray');
     expect(r.state!.edges.some((e) => e.premises.includes('Q') && e.conclusion === 'P')).toBe(true);
+  });
+  it('⑨c 灰前提不升级：结论原为黄 → 保持黄（不得借判定流程染强）', () => {
+    let st = judgedScenario();
+    st = setColor(st, 'P', 'yellow');
+    st = setColor(st, 'Q', 'gray');
+    const r = applyJudgedFn(st, noAuditor, 'conv_bounded', 'P', 'Q', ['aₙ']);
+    expect(r.ok).toBe(true);
+    expect(r.state!.props['P']!.color).toBe('yellow');
   });
   it('⑨b 灰前提不降级：结论已绿 → 保持绿（含灰支不染色 + 只升级不降级）', () => {
     let st = judgedScenario();

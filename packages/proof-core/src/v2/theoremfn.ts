@@ -88,16 +88,20 @@ export function applyTheoremFn(
     // 颜色归属（fix round 1 + 灰前提放开）：一条条件可由多条所给命题承载——逐条收集能独立
     // 承载本条件的池成员颜色，取最高（蓝>绿>黄>灰）。灰+非灰混合承载时非灰者独立成立该条件，
     // 冗余灰不拖累；**全部承载者皆灰 → 该条件记灰**（含灰支不染色，颜色只从全部确立的前提流出）。
-    // 条件靠多条命题拼合才成立时无单独承载者：全体池成员皆为承载，池内含灰 → 记灰，
-    // 否则取全体最高色（保守记强色）
     const carriers = pool
       .filter(({ pp }) => matchEstablished(cond, [{ propId: pp!.id, stmt: canonQuant(assertedForm(pp!)) }], st) !== null)
       .map(({ pp }) => pp!.color);
-    matchedColors.push(
-      carriers.length > 0
-        ? inheritedColor(carriers)
-        : pool.some(({ pp }) => pp!.color === 'gray') ? 'gray' : inheritedColor(pool.map(({ pp }) => pp!.color)),
-    );
+    // 无单独承载者（条件靠多条命题拼合才成立）：全体池成员皆为承载——池内含灰 → 记灰，
+    // 否则取全体最高色（保守记强色）
+    let condColor: PropColor;
+    if (carriers.length > 0) {
+      condColor = inheritedColor(carriers);
+    } else if (pool.some(({ pp }) => pp!.color === 'gray')) {
+      condColor = 'gray';
+    } else {
+      condColor = inheritedColor(pool.map(({ pp }) => pp!.color));
+    }
+    matchedColors.push(condColor);
   }
   // ④ 产出
   if (def.outputs === undefined || def.outSort === null) return err('E2_FN_ARG_BAD', { thm: def.zhName, reason: '该定理为判定型，请使用判定型句式' });

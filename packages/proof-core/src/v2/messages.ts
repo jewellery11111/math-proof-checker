@@ -13,7 +13,7 @@ export const V2_TEMPLATES: Record<string, string> = {
   // 终审 I1：三类错误码此前无模板、界面对用户显示裸码（中文语义与 v1 feedback.ts 一致）
   E0_UNKNOWN_TEMPLATE: '未知的句式或定理「{id}」，请从列表中选择。',
   E2_THEOREM_NOT_ALLOWED: '本题只允许使用：{allowed}。「{thm}」不在本题白名单中。',
-  E2_PRECONDITION_MISSING: '引用「{thm}」前需先确立前提：{missing}。',
+  E2_PRECONDITION_MISSING: '引用「{thm}」前需在所给前提中给出：{missing}。',
   E5_UNKNOWN_PROP: '命题「{id}」尚未声明。',
   E5_SELF_REFERENCE: '（{id}）⟹（{id}）是自环，不构成推导。',
   E5_PREMISE_CONTRADICTION: '{reason}',
