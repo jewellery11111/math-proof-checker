@@ -69,6 +69,12 @@ describe('translateAudit', () => {
     if (r.kind !== 'refuse') return;
     expect(r.reason).toContain('恒真捷径不适用');
   });
+  it('in(·,ℝ) 恒真捷径残余准入洞：数集常量与对象指数 → refuse（ℕ∈ℝ、2**aₙ∈ℝ 曾误判绿）', () => {
+    for (const first of [vr('ℕ', 'RSet'), { kind: 'pow', base: num('2'), exp: vr('aₙ', 'Seq') } as Term]) {
+      const r = translateAudit({ sortEnv: { 'aₙ': 'Seq' }, defs: [], context: [], premises: [inA(first, vr('ℝ', 'RSet'))], conclusion: undefined });
+      expect(r.kind, `首参 ${JSON.stringify(first)} 应 refuse`).toBe('refuse');
+    }
+  });
   it('in(·,ℝ) 对照：实值变量的 ℝ 成员照常恒真', () => {
     const r = translateAudit({ ...base, context: [], premises: [inA(vr('s', 'Real'), vr('ℝ', 'RSet'))], conclusion: undefined });
     expect(r.kind).toBe('ok');

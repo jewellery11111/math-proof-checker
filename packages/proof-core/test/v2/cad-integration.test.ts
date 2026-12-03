@@ -69,6 +69,15 @@ describe.skipIf(!hasZ3)('走查例 2：真 Z3 账级全程（spec §10 例 2 + �
     run({ kind: 'notice', prop: 'C' });
     expect(st.props['C']!.color).toBe('yellow');
     expect(st.props['C']!.badge).toBeNull();
+    // 捷径准入的两处残余（收口复审真 z3 复现）：数集常量 ℕ∈ℝ、对象指数 2**aₙ∈ℝ
+    run({ kind: 'decl', text: 'lem C2 = ℕ∈ℝ' });
+    run({ kind: 'notice', prop: 'C2' });
+    expect(st.props['C2']!.color).toBe('yellow');
+    expect(st.props['C2']!.badge).toBeNull();
+    run({ kind: 'decl', text: 'lem C3 = 2**aₙ∈ℝ' });
+    run({ kind: 'notice', prop: 'C3' });
+    expect(st.props['C3']!.color).toBe('yellow');
+    expect(st.props['C3']!.badge).toBeNull();
   });
 
   it('例 2 变体（交接⑦）：规则 7 存在引入端到端——非空前提经事实 1∈ℕ 消解', () => {

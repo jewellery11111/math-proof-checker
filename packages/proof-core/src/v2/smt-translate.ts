@@ -98,13 +98,16 @@ const VALUE_SORTS: ReadonlySet<Sort> = new Set(['Real', 'RealPos', 'Rat', 'RatPo
 function isRealValuedTerm(st: TrState, t: Term): boolean {
   switch (t.kind) {
     case 'var': {
+      // 严格：未登记变量（内建数集名 ℕ/ℚ/ℤ/ℝ 在首参位置是 var 形对象、非账本值变量）
+      // 不得借"按 Real 兜底"进恒真捷径——捷径在断言数学真理，存疑即拒
       const os = st.originSort.get(t.name);
-      return os === undefined || VALUE_SORTS.has(os);
+      return os !== undefined && VALUE_SORTS.has(os);
     }
-    case 'num': case 'const': return true;
+    case 'num': return true;
+    case 'const': return false;   // const 是数集常量（RSet）——trTerm 对它作数值项本就 refuse，捷径同口径
     case 'abs': return isRealValuedTerm(st, t.inner);
     case 'binop': return isRealValuedTerm(st, t.left) && isRealValuedTerm(st, t.right);
-    case 'pow': return isRealValuedTerm(st, t.base);
+    case 'pow': return isRealValuedTerm(st, t.base) && isRealValuedTerm(st, t.exp);   // exp 位置也可能是对象项（2**aₙ）
     case 'rangeOf': case 'interval': case 'apply': case 'setComp': return false;
   }
 }
