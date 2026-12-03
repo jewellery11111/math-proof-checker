@@ -81,6 +81,15 @@ export function classifySorts(sortEnv: Record<string, Sort>): { realVars: string
   return { realVars, intVars };
 }
 
+/**
+ * 可作数值项的排序（spec §7.2 判定域）：实数值排序之外的一切对象——数列（Seq：ℕ→ℝ 函数）、
+ * 区间列（IntSeq/IntvSeq 族：ℕ→区间 函数）、集合/区间（RSet/Intv 族）、命题——都**不得**
+ * 作为算术/关系项进 CAD。曾把它们压成单个 Real 常量：指标从语句体中消失，量词空壳化，
+ * 「∃ℝ M, ∀ℕ n, aₙ≤M」这类非永真式被错判 holds（健全性洞，2026-12-03 随裁决 #10 暴露）。
+ * 唯一安全出路是 refuse → CAD unknown（上游按无法判定处理，notice 落黄、判断走结构通道）。
+ */
+const VALUE_SORTS: ReadonlySet<Sort> = new Set(['Real', 'RealPos', 'Rat', 'RatPos', 'Int', 'Nat', 'NatPos']);
+
 // —— 指标区间 defs 提取（Task 5） ——
 
 type IntervalTerm = Extract<Term, { kind: 'interval' }>;
@@ -276,6 +285,12 @@ const TERM_KIND_DESC: Record<string, string> = {
 function trTerm(st: TrState, t: Term): string {
   switch (t.kind) {
     case 'var': {
+      // 函数/集合语义对象不得作数值项（VALUE_SORTS 注）：数列/区间列/集合变量在语句体里
+      // 被压成单个常量 = 指标消失、量词空壳化，判定结果不健全 → refuse
+      const os = st.originSort.get(t.name);
+      if (os !== undefined && !VALUE_SORTS.has(os)) {
+        throw new TranslateRefuse(`超出判定域：${t.name}（${os}）是函数/集合语义对象，不可作数值项参与判定`);
+      }
       if (!st.declared.has(t.name)) {
         // 自由变量兜底：调用方 sortEnv 未登记（如 Task 5 的 sortEnv={} 场景）按 Real 兜底声明
         declareVar(st, t.name, 'Real', 'Real');

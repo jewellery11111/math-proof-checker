@@ -48,6 +48,24 @@ describe.skipIf(!hasZ3)('走查例 2：真 Z3 账级全程（spec §10 例 2 + �
     expect(r.feedback[0]!.code).toBe('OK_PROVED');
   });
 
+  it('健全性回归：数列指标形式上界命题注意后保持黄（CAD 对函数语义对象 refuse，永不误判绿）', () => {
+    // ∃ℝ M, ∀ℕ n, aₙ≤M 对任意数列不是永真式（aₙ=n 无界即反例）。曾因 aₙ 被压成单个
+    // Real 常量（指标消失、量词空壳化）被 CAD 错判 holds → notice 误染绿 + CAD已验证。
+    // 修复后翻译 refuse → unknown → 黄（与成员形式 t∈aₙ 的既有 refuse 行为一致）。
+    const checker = createLedgerChecker(createZ3Auditor({ timeoutMs: 3000 }));
+    let st: LedgerState = initLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['sup'] });
+    const run = (step: LedgerStep): void => {
+      const r = checker.step(st, step);
+      if (!r.ok) throw new Error(`${step.kind}: ${JSON.stringify(r.feedback)}`);
+      st = r.state!;
+    };
+    run({ kind: 'construct', text: 'seq aₙ' });
+    run({ kind: 'decl', text: 'lem B = ∃ℝ M, ∀ℕ n, aₙ≤M' });
+    run({ kind: 'notice', prop: 'B' });
+    expect(st.props['B']!.color).toBe('yellow');
+    expect(st.props['B']!.badge).toBeNull();
+  });
+
   it('例 2 变体（交接⑦）：规则 7 存在引入端到端——非空前提经事实 1∈ℕ 消解', () => {
     // 简版：ℕ 非空事实 + sup 走查步 7 的结构已由 walkthrough.test（例 1）覆盖；
     // 此处以真 Z3 在场补「sup 前提关接受」：有上界（U）+ 非空（N1 经规则 7 存在引入，见证 1）。

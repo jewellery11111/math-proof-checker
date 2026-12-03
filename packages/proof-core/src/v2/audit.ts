@@ -67,7 +67,8 @@ export interface MatchResult { propId: string; via: string }
 
 /**
  * ℕ 约定归一（spec 2.1 注 2）：ℕ/ℤ 排序的量词与"∈ℕ/∈ℤ 前件蕴含"互为同一命题的两种写法。
- * 定理模板统一用成员形式（t∈{A}），学生声明常用排序形式（∀ℕ t）——归一到成员形式后可比。
+ * 集合参数的定理模板用成员形式（t∈{A}），学生声明常用排序形式（∀ℕ t）——归一到成员形式后可比
+ * （数列参数的 sup/inf 模板自裁决 #10 起直接用指标形式，双方同形可比）。
  */
 export function canonQuant(s: Stmt): Stmt {
   switch (s.kind) {

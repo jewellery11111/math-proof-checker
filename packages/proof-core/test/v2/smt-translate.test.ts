@@ -36,6 +36,20 @@ describe('translateAudit', () => {
     if (r.kind !== 'refuse') return;
     expect(r.reason).toContain('非线性');
   });
+  it('函数/集合语义对象作数值项 → refuse（健全性：数列不是单个实数）', () => {
+    // 旧编码把 aₙ 压成单个 Real 常量——指标 n 从语句体中消失，量词空壳化，
+    // 「∃ℝ M, ∀ℕ n, aₙ≤M」这类非永真式被错判 holds（notice 会误染绿）
+    const premise = fa('n', 'Nat', le(vr('aₙ', 'Seq'), vr('M', 'Real')));
+    const r = translateAudit({ sortEnv: { 'aₙ': 'Seq', M: 'Real' }, defs: [], context: [], premises: [premise], conclusion: undefined });
+    expect(r.kind).toBe('refuse');
+    if (r.kind !== 'refuse') return;
+    expect(r.reason).toContain('函数/集合语义');
+  });
+  it('对照：同形状的实数变量照常翻译', () => {
+    const premise = fa('n', 'Nat', le(vr('x', 'Real'), vr('M', 'Real')));
+    const r = translateAudit({ sortEnv: { x: 'Real', M: 'Real' }, defs: [], context: [], premises: [premise], conclusion: undefined });
+    expect(r.kind).toBe('ok');
+  });
   it('abs → ite 展开', () => {
     const r = translateAudit({ ...base, context: [], premises: [], conclusion: gt(absT(vr('s', 'Real')), num('0')) });
     expect(r.kind).toBe('ok');

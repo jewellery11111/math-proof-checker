@@ -2,6 +2,7 @@
   "name": "proof-practice",
   "private": true,
   "scripts": {
+    "dev": "pnpm --parallel --filter @proof/server --filter @proof/web dev",
     "test": "pnpm -r test",
     "build": "pnpm -r build"
   },

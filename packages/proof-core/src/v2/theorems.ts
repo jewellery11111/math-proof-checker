@@ -60,13 +60,22 @@ export function buildOutputs(def: TheoremFnDef, subs: Subs, outName: string): Bu
 
 const SET_SORTS: Sort[] = ['RSet', 'Seq', 'IntSeq', 'IntvSeq', 'IntvSeqOpen', 'IntvSeqClosed'];
 
+// 确界原理的**条件模板**按参数排序二分（2026-12-03 裁决 #10）：数列参数走**指标形式**
+// （∀ℕ n, aₙ≤M，学生自然语言写法），集合参数保持**成员形式**（∀t, t∈A ⟶ t≤M）。
+// 输出命题**不二分**（两分支都保持成员形式）：sup_least 背景规则的 boundShape 只认
+// 成员形状，指标形式输出会让"s≤任一上界"的下游判定断链。其余数列定理
+// （mono_bounded/wei/conv_bounded）条件本就是指标形式。
+const isSeqArg = (s: Subs): boolean => s.A?.sort === 'Seq';
+
 export const THEOREM_FNS: Record<string, TheoremFnDef> = {
   sup: {
     id: 'sup', zhName: '确界原理（上）', outSort: 'Real',
     argSpecs: [{ label: 'A', sorts: SET_SORTS }],
     conditions: (s) => [
-      tpl('∃ℝ M, ∀ℝ t, t∈{A} ⟶ t≤M', s),        // 有上界（5.1.1）
-      tpl('∃ℝ t, t∈{A}', s),                     // 非空（第三轮裁决 #4）
+      isSeqArg(s)
+        ? tpl('∃ℝ M, ∀ℕ n, {A}≤M', s)             // 有上界（5.1.1，数列指标形式，裁决 #10）
+        : tpl('∃ℝ M, ∀ℝ t, t∈{A} ⟶ t≤M', s),      // 有上界（5.1.1，集合成员形式）
+      tpl('∃ℝ t, t∈{A}', s),                      // 非空（第三轮裁决 #4；数列默认满足=裁决 #9）
     ],
     outputs: (s) => ({
       varSort: 'Real',
@@ -80,7 +89,9 @@ export const THEOREM_FNS: Record<string, TheoremFnDef> = {
     id: 'inf', zhName: '确界原理（下）', outSort: 'Real',
     argSpecs: [{ label: 'A', sorts: SET_SORTS }],
     conditions: (s) => [
-      tpl('∃ℝ M, ∀ℝ t, t∈{A} ⟶ t≥M', s),
+      isSeqArg(s)
+        ? tpl('∃ℝ M, ∀ℕ n, {A}≥M', s)
+        : tpl('∃ℝ M, ∀ℝ t, t∈{A} ⟶ t≥M', s),
       tpl('∃ℝ t, t∈{A}', s),
     ],
     outputs: (s) => ({

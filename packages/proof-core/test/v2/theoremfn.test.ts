@@ -31,7 +31,7 @@ function supScenario() {
 }
 
 describe('applyTheoremFn 四道关卡', () => {
-  it('① 全通过：s 激活，s.p 继承条件命题色（U 蓝 > N1 黄 → 蓝）', () => {
+  it('① 全通过：s 激活，s.p 继承条件命题色（U 蓝 > N1 黄 → 蓝）；集合参数输出成员形式', () => {
     const r = applyTheoremFn(supScenario(), noAuditor, 'sup', ['set ℕ'], 's', ['U', 'N1']);
     expect(r.ok).toBe(true);
     const st = r.state!;
@@ -39,6 +39,10 @@ describe('applyTheoremFn 四道关卡', () => {
     expect(st.props['s.p']!.color).toBe('blue');
     expect(st.props['s.p']!.owner).toBe('s');
     expect(st.props['s.r']!.color).toBe('blue');
+    // 裁决 #10：集合参数保持成员形式 s.p=∀ℝ t, t∈ℕ ⟶ t≤s
+    expect(st.props['s.p']!.formula).toEqual(
+      fa('t', 'Real', imp(atom('in', vr('t', 'Real'), vr('ℕ', 'RSet')), le(vr('t', 'Real'), vr('s', 'Real')))),
+    );
   });
   it('①b 前提顺序 [黄,蓝]：条件由蓝承载 → 输出仍继承蓝（fix round 1）', () => {
     // 修复前该断言为 yellow：前提关按引用顺序取首个非灰命中，条件①（有上界）实由蓝 U 承载，
@@ -129,20 +133,26 @@ describe('applyTheoremFn 四道关卡', () => {
     expect(r.state!.props['L.r']!.color).toBe('blue');
   });
   // 数列默认非空（2026-12-03 裁决 #9）：构造 seq aₙ 后引用 sup 无须非空命题——数列按定义
-  // 对一切指标有项。背景规则不计色：输出色由其余条件的承载色决定；集合参数仍须见证
+  // 对一切指标有项。背景规则不计色：输出色由其余条件的承载色决定；集合参数仍须见证。
+  // 上界命题用**指标形式**（∀ℕ n, aₙ≤M，裁决 #10：数列参数模板二分）
   function seqSupScenario() {
     let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['sup'] });
     st = applyConstruct(st, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st;
-    st = applyDecl(st, 'B', [], ex('M', 'Real', fa('t', 'Real', imp(atom('in', vr('t', 'Real'), vr('aₙ', 'Seq')), le(vr('t', 'Real'), vr('M', 'Real')))))).state ?? st;
+    st = applyDecl(st, 'B', [], ex('M', 'Real', fa('n', 'Nat', le(vr('aₙ', 'Seq'), vr('M', 'Real'))))).state ?? st;
     return st;
   }
-  it('⑫ 数列默认非空：仅 [B 蓝] → 通过且输出蓝（结构满足不计色）', () => {
+  it('⑫ 数列默认非空：仅 [B 蓝] → 通过且输出蓝（结构满足不计色），s.p/s.r 为指标形式', () => {
     let st = seqSupScenario();
     st = setColor(st, 'B', 'blue');
     const r = applyTheoremFn(st, noAuditor, 'sup', ['seq aₙ'], 's', ['B']);
     expect(r.ok).toBe(true);
     expect(r.state!.props['s.p']!.color).toBe('blue');
     expect(r.state!.props['s.r']!.color).toBe('blue');
+    // 裁决 #10 只二分**条件**模板；输出保持成员形式（sup_least 的 boundShape 只认成员形状，
+    // 指标形式输出会断掉"s≤任一上界"的下游判定）
+    expect(r.state!.props['s.p']!.formula).toEqual(
+      fa('t', 'Real', imp(atom('in', vr('t', 'Real'), vr('aₙ', 'Seq')), le(vr('t', 'Real'), vr('s', 'Real')))),
+    );
   });
   it('⑬ 数列默认非空不救色：仅 [B 灰] → 通过且输出灰（结构满足不影响含灰支不染色）', () => {
     const st = seqSupScenario();  // B 未染色即灰

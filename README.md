@@ -8,7 +8,8 @@ v1 基于「结构化句式 + 规则引擎」（无 Lean 依赖），覆盖**实
 
 ```bash
 pnpm install
-pnpm --filter @proof/server start     # http://localhost:8787
+pnpm dev                              # 开发：server:8787（tsx watch）+ web:5173（vite）并行
+pnpm --filter @proof/server start     # 仅服务（含静态页）：http://localhost:8787
 pnpm -r test                          # 全套测试（176 单测 + e2e）
 ```
 
