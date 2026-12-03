@@ -7,7 +7,7 @@ import { assertedForm } from './types';
 // 简报笔误订正（同 decl.ts）：Sort/Stmt 未被 v2/types 再导出，须从源模块 '../types' 引入
 import type { Sort, Stmt } from '../types';
 import { declareVar, declareProp, recordEdge, setColor } from './ledger';
-import { matchEstablished, establishedFacts, termKey, canonQuant } from './audit';
+import { matchEstablished, establishedFacts, termKey, canonQuant, seqNonemptyMatch } from './audit';
 import { THEOREM_FNS, THEOREM_ZH, buildConditions, buildOutputs, type Subs } from './theorems';
 import { parseFnArg } from './statements';
 // 简报笔误订正：SET_ELEM_SORT 在本处理器无用（排序关只比较排序名），不引入
@@ -82,7 +82,11 @@ export function applyTheoremFn(
   const matchedColors: PropColor[] = [];
   for (let i = 0; i < condStmts.length; i++) {
     const cond = canonQuant(condStmts[i]!);
-    if (matchEstablished(cond, poolFacts, st) === null) {
+    // 背景规则 seq_nonempty（2026-12-03 裁决 #9）：数列对象默认非空——∃t, t∈A（A 为 Seq/IntSeq
+    // 账本变量）结构满足，无须所给命题。自然语言证明不对这类平凡存在性作证明。
+    const structural = seqNonemptyMatch(cond, st) !== null;
+    const carried = matchEstablished(cond, poolFacts, st) !== null;
+    if (!carried && !structural) {
       return err('E2_PRECONDITION_MISSING', { thm: def.zhName, missing: `第 ${i + 1} 条条件命题未在所给前提中给出` });
     }
     // 颜色归属（fix round 1 + 灰前提放开）：一条条件可由多条所给命题承载——逐条收集能独立
@@ -91,17 +95,19 @@ export function applyTheoremFn(
     const carriers = pool
       .filter(({ pp }) => matchEstablished(cond, [{ propId: pp!.id, stmt: canonQuant(assertedForm(pp!)) }], st) !== null)
       .map(({ pp }) => pp!.color);
-    // 无单独承载者（条件靠多条命题拼合才成立）：全体池成员皆为承载——池内含灰 → 记灰，
-    // 否则取全体最高色（保守记强色）
-    let condColor: PropColor;
     if (carriers.length > 0) {
-      condColor = inheritedColor(carriers);
-    } else if (pool.some(({ pp }) => pp!.color === 'gray')) {
-      condColor = 'gray';
-    } else {
-      condColor = inheritedColor(pool.map(({ pp }) => pp!.color));
+      matchedColors.push(inheritedColor(carriers));
+      continue;
     }
-    matchedColors.push(condColor);
+    // 无单独承载者（条件靠多条命题拼合才成立）：全体池成员皆为承载——池内含灰 → 记灰，
+    // 否则取全体最高色（保守记强色）。结构满足且池内无人承载（纯背景规则放行）→ 不计色：
+    // 它没有承重前提，不得借它染色也不得因它拖累
+    if (structural && !carried) continue;
+    matchedColors.push(
+      pool.some(({ pp }) => pp!.color === 'gray')
+        ? 'gray'
+        : inheritedColor(pool.map(({ pp }) => pp!.color)),
+    );
   }
   // ④ 产出
   if (def.outputs === undefined || def.outSort === null) return err('E2_FN_ARG_BAD', { thm: def.zhName, reason: '该定理为判定型，请使用判定型句式' });

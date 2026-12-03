@@ -1,4 +1,4 @@
-// 结构一致工具箱（spec §6.0）：§2 六条 + 规则 7/8 + 背景规则 sup_least
+// 结构一致工具箱（spec §6.0）：§2 六条 + 规则 7/8 + 背景规则 sup_least / seq_nonempty
 import type { Stmt, Term } from '../types';
 import { alphaEqualSym, alphaTermEqual, substStmt, normalizeStmt } from '../matcher';
 import { vr } from '../statement';
@@ -250,6 +250,27 @@ export function supLeastMatch(target0: Stmt, facts0: EstablishedFact[]): MatchRe
 }
 
 function termKeyOfVar(name: string): string { return name; }
+
+/**
+ * 背景规则 seq_nonempty（spec §6.0，2026-12-03 裁决 #9）：
+ * 数列对象默认非空——数列按定义对一切指标有项（ℕ 非空），自然语言证明不对这类
+ * 平凡存在性作证明。目标 ∃ℝ t, t∈A 且 A 为账本数列变量（Seq/IntSeq）→ 结构满足。
+ * 集合/区间列对象不默认（可能为空），仍须经规则 7 见证或所给命题承载。
+ * 注意：本规则**不计色**（无承重前提，调用方不得借它染色）——仅用于定理函数前提关放行。
+ */
+const SEQ_NONEMPTY_SORTS: Sort[] = ['Seq', 'IntSeq'];
+
+export function seqNonemptyMatch(target: Stmt, st: LedgerState): MatchResult | null {
+  if (target.kind !== 'exists' || target.sort !== 'Real') return null;
+  const body = target.body;
+  if (body.kind !== 'atom' || body.pred !== 'in' || body.args.length !== 2) return null;
+  const [t, a] = body.args;
+  if (t!.kind !== 'var' || t.name !== target.var) return null;   // 须为 ∃t, t∈A 形状
+  if (a!.kind !== 'var') return null;
+  const sort = st.vars[a.name]?.sort;
+  if (sort === undefined || !SEQ_NONEMPTY_SORTS.includes(sort)) return null;
+  return { propId: `结构:${a.name}非空`, via: '数列默认非空（背景规则 seq_nonempty）' };
+}
 
 /** 经典否定互斥（spec §10 机械否定后比对，双向对称） */
 export function negationPair(a: Stmt, b: Stmt): boolean {

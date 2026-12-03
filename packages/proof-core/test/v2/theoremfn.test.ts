@@ -128,6 +128,45 @@ describe('applyTheoremFn 四道关卡', () => {
     expect(r.ok).toBe(true);
     expect(r.state!.props['L.r']!.color).toBe('blue');
   });
+  // 数列默认非空（2026-12-03 裁决 #9）：构造 seq aₙ 后引用 sup 无须非空命题——数列按定义
+  // 对一切指标有项。背景规则不计色：输出色由其余条件的承载色决定；集合参数仍须见证
+  function seqSupScenario() {
+    let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['sup'] });
+    st = applyConstruct(st, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st;
+    st = applyDecl(st, 'B', [], ex('M', 'Real', fa('t', 'Real', imp(atom('in', vr('t', 'Real'), vr('aₙ', 'Seq')), le(vr('t', 'Real'), vr('M', 'Real')))))).state ?? st;
+    return st;
+  }
+  it('⑫ 数列默认非空：仅 [B 蓝] → 通过且输出蓝（结构满足不计色）', () => {
+    let st = seqSupScenario();
+    st = setColor(st, 'B', 'blue');
+    const r = applyTheoremFn(st, noAuditor, 'sup', ['seq aₙ'], 's', ['B']);
+    expect(r.ok).toBe(true);
+    expect(r.state!.props['s.p']!.color).toBe('blue');
+    expect(r.state!.props['s.r']!.color).toBe('blue');
+  });
+  it('⑬ 数列默认非空不救色：仅 [B 灰] → 通过且输出灰（结构满足不影响含灰支不染色）', () => {
+    const st = seqSupScenario();  // B 未染色即灰
+    const r = applyTheoremFn(st, noAuditor, 'sup', ['seq aₙ'], 's', ['B']);
+    expect(r.ok).toBe(true);
+    expect(r.state!.props['s.p']!.color).toBe('gray');
+    expect(r.state!.props['s.r']!.color).toBe('gray');
+  });
+  it('⑭ 集合参数仍须见证：arg set ℕ + 仅 [B] → E2_PRECONDITION_MISSING（ℕ 非账本数列变量）', () => {
+    let st = seqSupScenario();
+    st = setColor(st, 'B', 'blue');
+    const r = applyTheoremFn(st, noAuditor, 'sup', ['set ℕ'], 's', ['B']);
+    expect(r.ok).toBe(false);
+    expect(r.feedback[0]!.code).toBe('E2_PRECONDITION_MISSING');
+  });
+  it('⑮ 显式非空命题照常计色：[B 蓝, C 黄] → 输出仍蓝（承载优先，结构满足兜底）', () => {
+    let st = seqSupScenario();
+    st = setColor(st, 'B', 'blue');
+    st = applyDecl(st, 'C', [], ex('t', 'Real', atom('in', vr('t', 'Real'), vr('aₙ', 'Seq')))).state ?? st;
+    st = setColor(st, 'C', 'yellow');
+    const r = applyTheoremFn(st, noAuditor, 'sup', ['seq aₙ'], 's', ['B', 'C']);
+    expect(r.ok).toBe(true);
+    expect(r.state!.props['s.p']!.color).toBe('blue');
+  });
 });
 
 describe('applyJudgedFn 判定型', () => {
