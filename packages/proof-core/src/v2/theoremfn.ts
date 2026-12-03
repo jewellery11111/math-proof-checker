@@ -82,7 +82,7 @@ export function applyTheoremFn(
   const matchedColors: PropColor[] = [];
   for (let i = 0; i < condStmts.length; i++) {
     const cond = canonQuant(condStmts[i]!);
-    // 背景规则 seq_nonempty（2026-12-03 裁决 #9）：数列对象默认非空——∃t, t∈A（A 为 Seq/IntSeq
+    // 背景规则 seq_nonempty（2026-12-03 裁决 #9）：数列对象默认非空——∃t, t∈A（A 为 Seq
     // 账本变量）结构满足，无须所给命题。自然语言证明不对这类平凡存在性作证明。
     const structural = seqNonemptyMatch(cond, st) !== null;
     const carried = matchEstablished(cond, poolFacts, st) !== null;

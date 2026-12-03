@@ -84,7 +84,7 @@ describe('背景规则 seq_nonempty（裁决 #9）', () => {
     expect(seqNonemptyMatch(ex('t', 'Real', inA(vr('aₙ', 'Seq'), vr('t', 'Real'))), st)).toBeNull();
     // 集合项非变量（复合项）：∃t, t∈(aₙ+1)
     expect(seqNonemptyMatch(ex('t', 'Real', inA(vr('t', 'Real'), { kind: 'binop', op: 'plus', left: vr('aₙ', 'Seq'), right: num('1') })), st)).toBeNull();
-    // 量词排序非 Real：∃ℕ t（canonQuant 会合取化，形状先不符）
+    // 量词排序非 Real：∃ℕ t（本规则先按 sort≠Real 拒；theoremfn 路径 canonQuant 合取化后同样拒）
     expect(seqNonemptyMatch(ex('t', 'Nat', inA(vr('t', 'Nat'), vr('ℕ', 'RSet'))), st)).toBeNull();
     // body 非原子（合取）：∃t, t∈ℕ ∩ t>0
     expect(seqNonemptyMatch(ex('t', 'Real', andS(inA(vr('t', 'Real'), vr('ℕ', 'RSet')), gt(vr('t', 'Real'), num('0')))), st)).toBeNull();
