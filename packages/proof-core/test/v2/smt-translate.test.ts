@@ -50,6 +50,31 @@ describe('translateAudit', () => {
     const r = translateAudit({ sortEnv: { x: 'Real', M: 'Real' }, defs: [], context: [], premises: [premise], conclusion: undefined });
     expect(r.kind).toBe('ok');
   });
+  it('表驱动：全部 10 个函数/集合语义排序作数值项 → 一律 refuse', () => {
+    const objectSorts: Sort[] = ['Seq', 'RSet', 'IntSeq', 'Cover', 'Intv', 'IntvOpen', 'IntvClosed', 'IntvSeq', 'IntvSeqOpen', 'IntvSeqClosed'];
+    for (const sort of objectSorts) {
+      const r = translateAudit({
+        sortEnv: { A: sort, M: 'Real' },
+        defs: [],
+        context: [],
+        premises: [le(vr('A', sort), vr('M', 'Real'))],
+        conclusion: undefined,
+      });
+      expect(r.kind, `排序 ${sort} 应 refuse`).toBe('refuse');
+    }
+  });
+  it('in(·,ℝ) 恒真捷径：首参含函数/集合语义对象 → refuse（曾无条件 true 使 aₙ∈ℝ 误判绿）', () => {
+    const r = translateAudit({ sortEnv: { 'aₙ': 'Seq' }, defs: [], context: [], premises: [inA(vr('aₙ', 'Seq'), vr('ℝ', 'RSet'))], conclusion: undefined });
+    expect(r.kind).toBe('refuse');
+    if (r.kind !== 'refuse') return;
+    expect(r.reason).toContain('恒真捷径不适用');
+  });
+  it('in(·,ℝ) 对照：实值变量的 ℝ 成员照常恒真', () => {
+    const r = translateAudit({ ...base, context: [], premises: [inA(vr('s', 'Real'), vr('ℝ', 'RSet'))], conclusion: undefined });
+    expect(r.kind).toBe('ok');
+    if (r.kind !== 'ok') return;
+    expect(r.assertions.join('\n')).toContain('(assert true)');
+  });
   it('abs → ite 展开', () => {
     const r = translateAudit({ ...base, context: [], premises: [], conclusion: gt(absT(vr('s', 'Real')), num('0')) });
     expect(r.kind).toBe('ok');

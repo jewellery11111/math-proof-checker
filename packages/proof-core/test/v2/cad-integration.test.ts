@@ -64,6 +64,11 @@ describe.skipIf(!hasZ3)('走查例 2：真 Z3 账级全程（spec §10 例 2 + �
     run({ kind: 'notice', prop: 'B' });
     expect(st.props['B']!.color).toBe('yellow');
     expect(st.props['B']!.badge).toBeNull();
+    // 同类残余洞：aₙ∈ℝ 曾因 in(·,ℝ) 恒真捷径无条件 true 而误判绿——首参须整体实值
+    run({ kind: 'decl', text: 'lem C = aₙ∈ℝ' });
+    run({ kind: 'notice', prop: 'C' });
+    expect(st.props['C']!.color).toBe('yellow');
+    expect(st.props['C']!.badge).toBeNull();
   });
 
   it('例 2 变体（交接⑦）：规则 7 存在引入端到端——非空前提经事实 1∈ℕ 消解', () => {

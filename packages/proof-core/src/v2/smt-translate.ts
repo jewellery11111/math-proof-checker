@@ -90,6 +90,25 @@ export function classifySorts(sortEnv: Record<string, Sort>): { realVars: string
  */
 const VALUE_SORTS: ReadonlySet<Sort> = new Set(['Real', 'RealPos', 'Rat', 'RatPos', 'Int', 'Nat', 'NatPos']);
 
+/**
+ * 项是否整体由实值对象构成（in(·,ℝ) 恒真捷径的准入判定）：变量查 originSort ∈ VALUE_SORTS
+ * （未登记的按 Real 兜底约定视为值变量，与 trTerm 兜底一致）；num/const 实值；复合项递归；
+ * apply/rangeOf/interval/setComp 非数值复合（lim(·) 存在性未知、rng/区间/集概括是集合）→ false。
+ */
+function isRealValuedTerm(st: TrState, t: Term): boolean {
+  switch (t.kind) {
+    case 'var': {
+      const os = st.originSort.get(t.name);
+      return os === undefined || VALUE_SORTS.has(os);
+    }
+    case 'num': case 'const': return true;
+    case 'abs': return isRealValuedTerm(st, t.inner);
+    case 'binop': return isRealValuedTerm(st, t.left) && isRealValuedTerm(st, t.right);
+    case 'pow': return isRealValuedTerm(st, t.base);
+    case 'rangeOf': case 'interval': case 'apply': case 'setComp': return false;
+  }
+}
+
 // —— 指标区间 defs 提取（Task 5） ——
 
 type IntervalTerm = Extract<Term, { kind: 'interval' }>;
@@ -588,7 +607,15 @@ function trAtom(st: TrState, pred: string, args: Term[]): string {
       const hi = clearCmp(st, hiClosed(b.clo) ? 'le' : 'lt', l, b.hi);
       return `(and ${lo} ${hi})`;
     }
-    if (setName === 'ℝ') return 'true';   // 域即 Real，恒真
+    if (setName === 'ℝ') {
+      // 域即 Real，恒真——但仅当首参整体是实值对象：项内含函数/集合语义变量（aₙ∈ℝ 类，
+      // 类型错语）或非数值复合项（lim(aₙ)∈ℝ、rng(aₙ)∈ℝ——存在性未知/是集合）→ 恒真捷径
+      // 不适用，refuse（健全性同 VALUE_SORTS，2026-12-03：曾无条件 true 使 aₙ∈ℝ 误判绿）
+      if (!isRealValuedTerm(st, l)) {
+        throw new TranslateRefuse('超出判定域：in(·,ℝ) 首参含函数/集合语义对象，恒真捷径不适用');
+      }
+      return 'true';
+    }
     if (l.kind === 'var' && st.intVars.has(l.name)) return 'true';   // Int 域变量：ℕ=ℤ=Int≥1、Int⊂ℚ⊂ℝ，域已承担
     // ℚ 成员：Rat 排序变量按 ℚ→ℝ 嵌入约定视为有理数（域声明承担）；其余 Real 项 refuse
     if (setName === 'ℚ' && l.kind === 'var') {

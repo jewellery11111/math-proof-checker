@@ -195,6 +195,19 @@ describe('applyTheoremFn 四道关卡', () => {
     expect(r.ok).toBe(true);
     expect(r.state!.props['s.p']!.color).toBe('blue');
   });
+  it('⑯ inf 数列镜像：[B₂ 蓝（下有界，指标形式）] → 通过且输出蓝（成员形式输出）', () => {
+    // inf 与 sup 同构二分（裁决 #10）——防复制粘贴错向的镜像钉
+    let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['inf'] });
+    st = applyConstruct(st, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st;
+    st = applyDecl(st, 'B2', [], ex('M', 'Real', fa('n', 'Nat', ge(vr('aₙ', 'Seq'), vr('M', 'Real'))))).state ?? st;
+    st = setColor(st, 'B2', 'blue');
+    const r = applyTheoremFn(st, noAuditor, 'inf', ['seq aₙ'], 's', ['B2']);
+    expect(r.ok).toBe(true);
+    expect(r.state!.props['s.p']!.color).toBe('blue');
+    expect(r.state!.props['s.p']!.formula).toEqual(
+      fa('t', 'Real', imp(atom('in', vr('t', 'Real'), vr('aₙ', 'Seq')), ge(vr('t', 'Real'), vr('s', 'Real')))),
+    );
+  });
 });
 
 describe('applyJudgedFn 判定型', () => {
