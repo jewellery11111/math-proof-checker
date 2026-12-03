@@ -91,8 +91,9 @@ export function classifySorts(sortEnv: Record<string, Sort>): { realVars: string
 const VALUE_SORTS: ReadonlySet<Sort> = new Set(['Real', 'RealPos', 'Rat', 'RatPos', 'Int', 'Nat', 'NatPos']);
 
 /**
- * 项是否整体由实值对象构成（in(·,ℝ) 恒真捷径的准入判定）：变量查 originSort ∈ VALUE_SORTS
- * （未登记的按 Real 兜底约定视为值变量，与 trTerm 兜底一致）；num/const 实值；复合项递归；
+ * 项是否整体由实值对象构成（in(·,ℝ) 恒真捷径的准入判定）：变量**严格**查 originSort ∈
+ * VALUE_SORTS（未登记不进——捷径在断言数学真理，存疑即拒；内建数集名在首参位置正是
+ * var 形对象）；num 实值；const 是数集常量（RSet）→ false；复合项递归（pow 连 exp）；
  * apply/rangeOf/interval/setComp 非数值复合（lim(·) 存在性未知、rng/区间/集概括是集合）→ false。
  */
 function isRealValuedTerm(st: TrState, t: Term): boolean {
