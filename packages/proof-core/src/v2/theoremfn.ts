@@ -115,7 +115,10 @@ export function applyTheoremFn(
   const built = buildOutputs(def, subs, outVar);
   let out = declareVar(st, { name: outVar, sort: def.outSort, active: true, props: [] });
   // 含灰支不染色（对齐裁决 #2）：任一条件仅由灰承载 → 输出性质命题保持原色灰；
-  // 全部承载者非灰 → 按原继承规则取最高色（无条件定理记绿，arc 即此用法）
+  // 全部承载者非灰 → 按原继承规则取最高色（无条件定理记绿，arc 即此用法）。
+  // 注意：matchedColors 为空的绿兜底仅"无条件定理"可达——注册表内每个函数型定理都至少有
+  // 一条非结构形状条件；若未来注册"唯一条件可被 seq_nonempty 结构满足"的定理，零前提即染绿，
+  // 违背"颜色只从全部确立的前提流出"——届时应在此改为显式拒绝而非绿兜底
   const hasGraySupport = matchedColors.includes('gray');
   const color: PropColor = hasGraySupport ? 'gray' : inheritedColor(matchedColors.length > 0 ? matchedColors : ['green']);
   for (const p of built.props) {

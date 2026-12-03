@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { vr, num, gt, ge, le, lt, inA, fa, ex, imp, andS, atom } from '../../src/v2/builders';
-import type { Stmt } from '../../src/types';
-import { matchEstablished, supLeastMatch, negationPair, establishedFacts, type EstablishedFact } from '../../src/v2/audit';
+import type { Stmt, Sort } from '../../src/types';
+import { matchEstablished, supLeastMatch, negationPair, establishedFacts, seqNonemptyMatch, type EstablishedFact } from '../../src/v2/audit';
 import { initLedger, assertedForm } from '../../src/v2/types';
 import { declareProp, declareVar, setColor, activateVar } from '../../src/v2/ledger';
 import { mkLedger } from './helpers';
@@ -48,6 +48,46 @@ describe('背景规则 sup_least', () => {
     const r = supLeastMatch(le(vr('s', 'Real'), vr('x0', 'Real')), [F('s.p', sBound, 's'), F('U', xBound, undefined)]);
     expect(r).not.toBeNull();
     expect(r!.propId).toBe('s.p');
+  });
+});
+
+describe('背景规则 seq_nonempty（裁决 #9）', () => {
+  // 手推：数列按定义对一切指标有项（ℕ 非空），∃ℝ t, t∈aₙ 对 Seq 账本变量定义性恒真；
+  // 集合/区间列（IntSeq 释名"闭区间列"）可能为空，不默认；内建数集 ℕ 非账本变量，不在默认集。
+  const stWith = (vs: Array<{ name: string; sort: Sort }>): ReturnType<typeof mkLedger> => {
+    let st = mkLedger();
+    for (const v of vs) st = declareVar(st, { name: v.name, sort: v.sort, active: true, props: [] });
+    return st;
+  };
+  it('正例：∃ℝ t, t∈aₙ（aₙ:Seq 账本变量）→ 结构满足', () => {
+    const target = ex('t', 'Real', inA(vr('t', 'Real'), vr('aₙ', 'Seq')));
+    const r = seqNonemptyMatch(target, stWith([{ name: 'aₙ', sort: 'Seq' }]));
+    expect(r).not.toBeNull();
+    expect(r!.via).toContain('数列默认非空');
+    expect(r!.propId).toBe('结构:aₙ非空');
+  });
+  it('负例：集合与区间列排序不默认（IntSeq 虽名含 Seq，释名为闭区间列）', () => {
+    const mk = (sort: Sort): Stmt => ex('t', 'Real', inA(vr('t', 'Real'), vr('A', sort)));
+    expect(seqNonemptyMatch(mk('RSet'), stWith([{ name: 'A', sort: 'RSet' }]))).toBeNull();
+    expect(seqNonemptyMatch(mk('IntSeq'), stWith([{ name: 'A', sort: 'IntSeq' }]))).toBeNull();
+    expect(seqNonemptyMatch(mk('IntvSeqClosed'), stWith([{ name: 'A', sort: 'IntvSeqClosed' }]))).toBeNull();
+  });
+  it('负例：内建数集 ℕ 非账本变量 → 不默认（仍须规则 7 见证）', () => {
+    const target = ex('t', 'Real', inA(vr('t', 'Real'), vr('ℕ', 'RSet')));
+    expect(seqNonemptyMatch(target, mkLedger())).toBeNull();
+  });
+  it('负例：形状不符一律拒绝', () => {
+    const st = stWith([{ name: 'aₙ', sort: 'Seq' }]);
+    // 首参不是量词变量：∃t, s∈aₙ
+    expect(seqNonemptyMatch(ex('t', 'Real', inA(vr('s', 'Real'), vr('aₙ', 'Seq'))), st)).toBeNull();
+    // args 反序：∃t, aₙ∈t
+    expect(seqNonemptyMatch(ex('t', 'Real', inA(vr('aₙ', 'Seq'), vr('t', 'Real'))), st)).toBeNull();
+    // 集合项非变量（复合项）：∃t, t∈(aₙ+1)
+    expect(seqNonemptyMatch(ex('t', 'Real', inA(vr('t', 'Real'), { kind: 'binop', op: 'plus', left: vr('aₙ', 'Seq'), right: num('1') })), st)).toBeNull();
+    // 量词排序非 Real：∃ℕ t（canonQuant 会合取化，形状先不符）
+    expect(seqNonemptyMatch(ex('t', 'Nat', inA(vr('t', 'Nat'), vr('ℕ', 'RSet'))), st)).toBeNull();
+    // body 非原子（合取）：∃t, t∈ℕ ∩ t>0
+    expect(seqNonemptyMatch(ex('t', 'Real', andS(inA(vr('t', 'Real'), vr('ℕ', 'RSet')), gt(vr('t', 'Real'), num('0')))), st)).toBeNull();
   });
 });
 

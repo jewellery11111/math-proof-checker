@@ -254,11 +254,12 @@ function termKeyOfVar(name: string): string { return name; }
 /**
  * 背景规则 seq_nonempty（spec §6.0，2026-12-03 裁决 #9）：
  * 数列对象默认非空——数列按定义对一切指标有项（ℕ 非空），自然语言证明不对这类
- * 平凡存在性作证明。目标 ∃ℝ t, t∈A 且 A 为账本数列变量（Seq/IntSeq）→ 结构满足。
- * 集合/区间列对象不默认（可能为空），仍须经规则 7 见证或所给命题承载。
+ * 平凡存在性作证明。目标 ∃ℝ t, t∈A 且 A 为账本数列变量（Seq）→ 结构满足。
+ * 集合/区间列对象不默认（可能为空；IntSeq 虽名含 Seq，人读释名为"闭区间列"），
+ * 仍须经规则 7 见证或所给命题承载。
  * 注意：本规则**不计色**（无承重前提，调用方不得借它染色）——仅用于定理函数前提关放行。
  */
-const SEQ_NONEMPTY_SORTS: Sort[] = ['Seq', 'IntSeq'];
+const SEQ_NONEMPTY_SORTS: Sort[] = ['Seq'];
 
 export function seqNonemptyMatch(target: Stmt, st: LedgerState): MatchResult | null {
   if (target.kind !== 'exists' || target.sort !== 'Real') return null;

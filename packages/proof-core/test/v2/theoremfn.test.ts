@@ -151,12 +151,30 @@ describe('applyTheoremFn 四道关卡', () => {
     expect(r.state!.props['s.p']!.color).toBe('gray');
     expect(r.state!.props['s.r']!.color).toBe('gray');
   });
-  it('⑭ 集合参数仍须见证：arg set ℕ + 仅 [B] → E2_PRECONDITION_MISSING（ℕ 非账本数列变量）', () => {
+  it('⑭ set ℕ 且条件①无承载 → E2（第 1 条先行失配；真非空边界见 ⑭b）', () => {
     let st = seqSupScenario();
     st = setColor(st, 'B', 'blue');
     const r = applyTheoremFn(st, noAuditor, 'sup', ['set ℕ'], 's', ['B']);
     expect(r.ok).toBe(false);
     expect(r.feedback[0]!.code).toBe('E2_PRECONDITION_MISSING');
+  });
+  it('⑭b 集合真边界：U 蓝承载条件①、不给 ℕ 见证 → E2 第 2 条（集合非空仍须见证）', () => {
+    // N1 在账本但不在所给前提——前提关只看所给命题池；若 seq_nonempty 对内建数集泄漏放行，
+    // 本用例会 ok:true 变红
+    const r = applyTheoremFn(supScenario(), noAuditor, 'sup', ['set ℕ'], 's', ['U']);
+    expect(r.ok).toBe(false);
+    expect(r.feedback[0]!.code).toBe('E2_PRECONDITION_MISSING');
+    expect(r.feedback[0]!.message).toContain('第 2 条');
+  });
+  it('⑭c 区间列不默认：IntSeq 变量 + 上界命题 → E2 第 2 条（IntSeq 释名闭区间列，可能为空）', () => {
+    let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['sup'] });
+    st = applyConstruct(st, { name: 'Iₙ', sort: 'IntSeq', kind: 'new' }).state ?? st;
+    st = applyDecl(st, 'BI', [], ex('M', 'Real', fa('t', 'Real', imp(atom('in', vr('t', 'Real'), vr('Iₙ', 'IntSeq')), le(vr('t', 'Real'), vr('M', 'Real')))))).state ?? st;
+    st = setColor(st, 'BI', 'blue');
+    const r = applyTheoremFn(st, noAuditor, 'sup', ['Iₙ'], 's', ['BI']);
+    expect(r.ok).toBe(false);
+    expect(r.feedback[0]!.code).toBe('E2_PRECONDITION_MISSING');
+    expect(r.feedback[0]!.message).toContain('第 2 条');
   });
   it('⑮ 显式非空命题照常计色：[B 蓝, C 黄] → 输出仍蓝（承载优先，结构满足兜底）', () => {
     let st = seqSupScenario();
