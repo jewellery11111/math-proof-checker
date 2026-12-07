@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { vr, num, gt, ge, le, lt, inA, fa, ex, imp, andS, atom } from '../../src/v2/builders';
-import { bin } from '../../src/statement';
+import { bin, notS, orS } from '../../src/statement';
 import type { Stmt, Sort, Term } from '../../src/types';
-import { matchEstablished, supLeastMatch, negationPair, establishedFacts, seqNonemptyMatch, canonQuant, type EstablishedFact } from '../../src/v2/audit';
+import { matchEstablished, supLeastMatch, negationPair, establishedFacts, seqNonemptyMatch, canonQuant, relaxVariants, type EstablishedFact } from '../../src/v2/audit';
 import { alphaEqualSym } from '../../src/matcher';
 import { initLedger, assertedForm } from '../../src/v2/types';
 import { declareProp, declareVar, setColor, activateVar } from '../../src/v2/ledger';
@@ -161,6 +161,71 @@ describe('背景规则 seq_nonempty（裁决 #9）', () => {
     expect(seqNonemptyMatch(ex('t', 'Nat', inA(vr('t', 'Nat'), vr('ℕ', 'RSet'))), st)).toBeNull();
     // body 非原子（合取）：∃t, t∈ℕ ∩ t>0
     expect(seqNonemptyMatch(ex('t', 'Real', andS(inA(vr('t', 'Real'), vr('ℕ', 'RSet')), gt(vr('t', 'Real'), num('0')))), st)).toBeNull();
+  });
+});
+
+describe('relaxVariants（裁决 #15 B2：≤/≥ 正位置逐原子严格化）', () => {
+  // 手推：前提关要的是「所给命题 ⟹ 条件模板」。把模板里某个子式换成逻辑更强的式子，只有在**单调位置**
+  // （量词体、∩/∪ 各支、⟹ 右侧）上整体才更强；在反调位置（¬ 之下、⟹ 左侧）上整体反而更弱——
+  // ¬(x≤y) ≡ x>y 换成 ¬(x<y) ≡ x≥y 是削弱。故只放松单调位置，且只 ≤→<、≥→> 单向
+  // （模板本身是 < 的不生成 ≤：≤ε 版 Cauchy 是更弱前提，接受它不健全）。
+  const x = vr('x', 'Real');
+  const y = vr('y', 'Real');
+  const u = vr('u', 'Real');
+  const w = vr('w', 'Real');
+  const inN = inA(x, vr('ℕ', 'RSet'));
+  it('k=0 → 仅原式：无 ≤/≥ 原子，或只有 </>（不反向放宽）', () => {
+    expect(relaxVariants(lt(x, y))).toEqual([lt(x, y)]);
+    expect(relaxVariants(gt(x, y))).toEqual([gt(x, y)]);
+    expect(relaxVariants(inN)).toEqual([inN]);
+  });
+  it('单原子 → 2 变体 [原式, 严格式]；原式居首（即输入对象，AST 不被改动）；ge→gt 同款', () => {
+    const s = le(x, y);
+    const vs = relaxVariants(s);
+    expect(vs).toEqual([le(x, y), lt(x, y)]);
+    expect(vs[0]).toBe(s);
+    expect(s).toEqual(le(x, y));
+    expect(relaxVariants(ge(x, y))).toEqual([ge(x, y), gt(x, y)]);
+  });
+  it('双原子 → 4 变体（逐原子：子集全枚举 ∅、{1}、{2}、{1,2}——混合形各占一档）', () => {
+    expect(relaxVariants(andS(le(x, y), ge(u, w)))).toEqual([
+      andS(le(x, y), ge(u, w)),
+      andS(lt(x, y), ge(u, w)),
+      andS(le(x, y), gt(u, w)),
+      andS(lt(x, y), gt(u, w)),
+    ]);
+  });
+  it('正位置：量词体、∩/∪ 各支、⟹ 右侧——深层原子同样收集，外围结构原样保留', () => {
+    const aₙ = vr('aₙ', 'Seq');
+    const M = vr('M', 'Real');
+    const guard = inA(vr('n', 'Nat'), vr('ℕ', 'RSet'));
+    // ∃M, ∀n, n∈ℕ ⟹ aₙ≤M（canon 后的指标形上界）：唯一 le 在 ⟹ 右侧
+    const idx = ex('M', 'Real', fa('n', 'Nat', imp(guard, le(aₙ, M))));
+    expect(relaxVariants(idx)).toEqual([idx, ex('M', 'Real', fa('n', 'Nat', imp(guard, lt(aₙ, M))))]);
+    expect(relaxVariants(ex('M', 'Real', ge(x, y)))).toEqual([ex('M', 'Real', ge(x, y)), ex('M', 'Real', gt(x, y))]);
+    expect(relaxVariants(orS(le(x, y), inN))).toEqual([orS(le(x, y), inN), orS(lt(x, y), inN)]);
+  });
+  it('极性：¬ 之下、⟹ 左侧的 ≤/≥ 不替换（替换会削弱命题）；双重否定/嵌套翻转后极性翻回正', () => {
+    expect(relaxVariants(notS(le(x, y)))).toEqual([notS(le(x, y))]);
+    expect(relaxVariants(imp(le(x, y), inN))).toEqual([imp(le(x, y), inN)]);
+    // ¬¬(x≤y) ≡ x≤y：极性翻两次回正，生成 lt 变体
+    expect(relaxVariants(notS(notS(le(x, y))))).toEqual([notS(notS(le(x, y))), notS(notS(lt(x, y)))]);
+    // (x≤y ⟹ u≥w) ⟹ x∈ℕ ≡ (x>y ∨ ¬(u≥w)) ∨ x∈ℕ：x≤y 实为正位置（生成 lt），u≥w 为负位置（不动）
+    const nested = imp(imp(le(x, y), ge(u, w)), inN);
+    expect(relaxVariants(nested)).toEqual([nested, imp(imp(lt(x, y), ge(u, w)), inN)]);
+  });
+  it('上限：k=4 全枚举 16 个两两不同的变体；k>4 退化为 [原式, 全严格] 两档', () => {
+    const four = andS(le(x, y), le(y, u), le(u, w), le(w, x));
+    const vs4 = relaxVariants(four);
+    expect(vs4).toHaveLength(16);
+    expect(vs4[0]).toBe(four);
+    expect(vs4[15]).toEqual(andS(lt(x, y), lt(y, u), lt(u, w), lt(w, x)));
+    expect(new Set(vs4.map((v) => JSON.stringify(v))).size).toBe(16);
+    const five = andS(four, le(x, u));
+    const vs5 = relaxVariants(five);
+    expect(vs5).toHaveLength(2);
+    expect(vs5[0]).toBe(five);
+    expect(vs5[1]).toEqual(andS(andS(lt(x, y), lt(y, u), lt(u, w), lt(w, x)), lt(x, u)));
   });
 });
 

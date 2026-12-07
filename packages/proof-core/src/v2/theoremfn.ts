@@ -7,7 +7,7 @@ import { assertedForm } from './types';
 // 简报笔误订正（同 decl.ts）：Sort/Stmt 未被 v2/types 再导出，须从源模块 '../types' 引入
 import type { Sort, Stmt } from '../types';
 import { declareVar, declareProp, recordEdge, setColor } from './ledger';
-import { matchEstablished, establishedFacts, termKey, canonQuant, seqNonemptyMatch } from './audit';
+import { matchEstablished, establishedFacts, termKey, canonQuant, seqNonemptyMatch, relaxVariants, type EstablishedFact } from './audit';
 import { THEOREM_FNS, THEOREM_ZH, buildConditions, buildOutputs, type Subs } from './theorems';
 import { parseFnArg } from './statements';
 // 简报笔误订正：SET_ELEM_SORT 在本处理器无用（排序关只比较排序名），不引入
@@ -32,6 +32,26 @@ function envOf(st: LedgerState): Record<string, Sort> {
 
 function inheritedColor(colors: PropColor[]): PropColor {
   return colors.reduce((a, b) => (COLOR_RANK[b] > COLOR_RANK[a] ? b : a), 'gray' as PropColor);
+}
+
+/**
+ * 一条条件的全部可接受写法（裁决 #15）：内层 OR 的各模板（B3 数列双形：指标形 / 成员形）各自 canon 后
+ * 经 relaxVariants 做 ≤/≥ 正位置逐原子严格化（B2），取并集去重（JSON 键——变体是纯数据 AST，
+ * 同一管线产出的键序稳定）。任一写法被承载即该条件成立。
+ */
+function conditionVariants(orTemplates: Stmt[]): Stmt[] {
+  const out: Stmt[] = [];
+  const seen = new Set<string>();
+  for (const tplStmt of orTemplates) {
+    for (const v of relaxVariants(canonQuant(tplStmt))) {
+      const key = JSON.stringify(v);
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(v);
+      }
+    }
+  }
+  return out;
 }
 
 export function applyTheoremFn(
@@ -72,7 +92,11 @@ export function applyTheoremFn(
   // 每条条件模板只在**所给命题池**中找匹配（缺哪条报哪条），池**不再滤灰**——实验台里 lem
   // 声明的灰命题可直接引用。简报订正：简报代码把全账本 establishedFacts 混入匹配池——已确立
   // 但未引用的命题也能顶替条件，前提关形同虚设（用例 ③「少给一条」钉死"所给命题池"语义）
-  const condStmts = buildConditions(def, subs);
+  // 条件变体（裁决 #15）：conditions 为 Stmt[][]——外层 AND 逐条须成立，内层 OR 是同一条件的多种
+  // 数学等价写法（B3 数列双形：指标形 `∃M, ∀ℕ n, aₙ≤M` / 成员形 `∃M, ∀t, t∈aₙ ⟶ t≤M`）；每种写法
+  // 再经 relaxVariants 做 ≤/≥ 正位置逐原子严格化（B2：学生的 `aₙ<M` 是更强前提，逐原子 2^k 变体）。
+  // 全部写法取并集去重后任一被承载即该条件成立；颜色归属规则不变——承载者＝能独立承载任一写法的池成员
+  const condGroups = buildConditions(def, subs);
   const pool = premiseIds.map((pid) => ({ pid, pp: st.props[pid] }));
   for (const { pid, pp } of pool) {
     if (pp === undefined) return err('E5_UNKNOWN_PROP', { id: pid });
@@ -80,12 +104,14 @@ export function applyTheoremFn(
   const poolFacts = pool
     .map(({ pp }) => ({ propId: pp!.id, stmt: canonQuant(assertedForm(pp!)) }));
   const matchedColors: PropColor[] = [];
-  for (let i = 0; i < condStmts.length; i++) {
-    const cond = canonQuant(condStmts[i]!);
+  for (let i = 0; i < condGroups.length; i++) {
+    const variants = conditionVariants(condGroups[i]!);
+    const carriedBy = (facts: EstablishedFact[]): boolean =>
+      variants.some((v) => matchEstablished(v, facts, st) !== null);
     // 背景规则 seq_nonempty（2026-12-03 裁决 #9）：数列对象默认非空——∃t, t∈A（A 为 Seq
     // 账本变量）结构满足，无须所给命题。自然语言证明不对这类平凡存在性作证明。
-    const structural = seqNonemptyMatch(cond, st) !== null;
-    const carried = matchEstablished(cond, poolFacts, st) !== null;
+    const structural = variants.some((v) => seqNonemptyMatch(v, st) !== null);
+    const carried = carriedBy(poolFacts);
     if (!carried && !structural) {
       return err('E2_PRECONDITION_MISSING', { thm: def.zhName, missing: `第 ${i + 1} 条条件命题未在所给前提中给出` });
     }
@@ -93,7 +119,7 @@ export function applyTheoremFn(
     // 承载本条件的池成员颜色，取最高（蓝>绿>黄>灰）。灰+非灰混合承载时非灰者独立成立该条件，
     // 冗余灰不拖累；**全部承载者皆灰 → 该条件记灰**（含灰支不染色，颜色只从全部确立的前提流出）。
     const carriers = pool
-      .filter(({ pp }) => matchEstablished(cond, [{ propId: pp!.id, stmt: canonQuant(assertedForm(pp!)) }], st) !== null)
+      .filter(({ pp }) => carriedBy([{ propId: pp!.id, stmt: canonQuant(assertedForm(pp!)) }]))
       .map(({ pp }) => pp!.color);
     if (carriers.length > 0) {
       matchedColors.push(inheritedColor(carriers));
@@ -167,7 +193,10 @@ export function applyJudgedFn(
   // 前提侧模板仍与 pp + 上下文 facts 比对。双向反转时同理（tryOnce 内两行各司其职）。
   const cpFact = [{ propId: conclusionId, stmt: canonQuant(assertedForm(cp)) }];
   const tryOnce = (premiseTpl: Stmt, conclusionTpl: Stmt): HandlerResult | null => {
-    if (matchEstablished(canonQuant(premiseTpl), facts, st) === null) {
+    // 前提侧放宽（裁决 #15 B2）：学生对前提写更强的严格形式（正位置 ≤→<、≥→> 的任一子集）亦成立——
+    // 严格变体 ⟹ 模板，链保持健全。结论侧锚定 cp **不放宽**（定理只给 ≤ 版，「≤有界 ⟹ <有界」要换
+    // M+1，是真实推理；双向定理反向尝试时两模板对调，原前提模板落到结论侧同样不放宽）
+    if (!relaxVariants(canonQuant(premiseTpl)).some((v) => matchEstablished(v, facts, st) !== null)) {
       return err('E2_PRECONDITION_MISSING', { thm: def.zhName, missing: '前提侧命题与定理条件不一致' });
     }
     if (matchEstablished(canonQuant(conclusionTpl), cpFact, st) === null) {

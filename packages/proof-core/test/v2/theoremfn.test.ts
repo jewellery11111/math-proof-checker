@@ -3,13 +3,19 @@ import { mkLedger, noAuditor } from './helpers';
 import { applyDecl, applyConstruct } from '../../src/v2/decl';
 import { applyNotice } from '../../src/v2/notice';
 import { applyTheoremFn, applyJudgedFn } from '../../src/v2/theoremfn';
+import { THEOREM_FNS, tpl, type TheoremFnDef } from '../../src/v2/theorems';
 import { setColor, activateVar } from '../../src/v2/ledger';
 import { parseDeclStep } from '../../src/v2/statements';
 import { atom, vr, num, fa, ex, ge, le, gt, lt, eqS, andS, imp, bin } from '../../src/statement';
 import { substStmt } from '../../src/matcher';
-import type { Term } from '../../src/types';
+import type { Stmt, Term } from '../../src/types';
 
 const limOf = (seq: Term, rhs: Term) => eqS({ kind: 'apply', f: { kind: 'const', name: 'lim', sort: 'RSet' }, arg: seq }, rhs);
+// 数列常用项（裁决 #15 系列用例共用；两个 describe 都用到，故置模块作用域）
+const aₙ = vr('aₙ', 'Seq');
+const aNext = vr('aₙ₊₁', 'Seq');
+const mB = vr('m', 'Real');
+const M = vr('M', 'Real');
 
 function supScenario() {
   let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['sup'] });
@@ -104,13 +110,14 @@ describe('applyTheoremFn 四道关卡', () => {
   // 兜底构造（审查 Important #1）：条件②（∀n, aₙ≤aₙ₊₁）无任何单条所给命题能独立承载——
   // F1 的实例化后卫 aₙ∈ℕ 须由 F2 消解（规则 6 守卫递归，经 GUARD_DEPTH_MAX 控深），
   // F1 单条自检必败、F2 单条不含条件本体，仅 [F1,F2] 并集命中——正是"拼合成立"的兜底路径
-  function fallbackScenario() {
+  // strictMono（裁决 #15 用例 ㉜）：条件②写严格版 aₙ<aₙ₊₁，须经 relaxVariants 的 lt 变体才被并集承载
+  function fallbackScenario(strictMono = false) {
     let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['mono_bounded'] });
     st = applyConstruct(st, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st;
     st = applyConstruct(st, { name: 'aₙ₊₁', sort: 'Seq', kind: 'new' }).state ?? st;
     st = applyDecl(st, 'F1', [], fa('k', 'Real', imp(
       atom('in', vr('aₙ', 'Seq'), vr('ℕ', 'RSet')),
-      fa('n', 'Real', imp(atom('in', vr('n', 'Real'), vr('ℕ', 'RSet')), le(vr('aₙ', 'Seq'), vr('aₙ₊₁', 'Seq')))),
+      fa('n', 'Real', imp(atom('in', vr('n', 'Real'), vr('ℕ', 'RSet')), (strictMono ? lt : le)(vr('aₙ', 'Seq'), vr('aₙ₊₁', 'Seq')))),
     ))).state ?? st;
     st = applyDecl(st, 'F2', [], atom('in', vr('aₙ', 'Seq'), vr('ℕ', 'RSet'))).state ?? st;
     st = applyDecl(st, 'UB', [], ex('M', 'Real', fa('n', 'Nat', le(vr('aₙ', 'Seq'), vr('M', 'Real'))))).state ?? st;
@@ -254,6 +261,181 @@ describe('applyTheoremFn 四道关卡', () => {
     expect(r.ok).toBe(true);
     expect(r.state!.props['L.r']!.color).toBe('blue');
   });
+
+  // ── 裁决 #15：条件变体（B2 ≤/≥ 正位置逐原子严格化 + B3 数列双形）──
+  // 修复前：条件模板只认逐字同形——学生按教科书写严格上界 aₙ<M、严格递增 aₙ<aₙ₊₁、严格/混合有界、
+  // 数列成员形式上界 ∀t∈aₙ ⟶ t≤M，一律 E2「第 n 条条件命题未在所给前提中给出」（提案探针 p2 B3/B5、p5/p6）
+  /** seq aₙ + 一条所给命题 B（公式无参数，断言闭包即其自身） */
+  function seqScenario(fn: string, formula: Stmt) {
+    let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: [fn] });
+    st = applyConstruct(st, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st;
+    st = applyDecl(st, 'B', [], formula).state ?? st;
+    return st;
+  }
+  /** 学生文本路径（parseDeclStep，env 含 aₙ:Seq，与 ⒙ 同款）：成员形式等须走真实解析器 */
+  function declText(st: ReturnType<typeof mkLedger>, name: string, text: string) {
+    const d = parseDeclStep(`lem ${name} = ${text}`, { aₙ: 'Seq' });
+    expect(d.ok).toBe(true);
+    if (!d.ok) return st;
+    const r = applyDecl(st, name, d.value.params, d.value.formula);
+    expect(r.ok).toBe(true);
+    return r.state ?? st;
+  }
+  it('㉑ B2 单原子严格：上界写作 ∃ℝ M, ∀ℕ n, aₙ<M（蓝）→ 前提关放行，s.p/s.r 蓝；输出仍是模板的 ≤ 版', () => {
+    let st = seqScenario('sup', ex('M', 'Real', fa('n', 'Nat', lt(aₙ, M))));
+    st = setColor(st, 'B', 'blue');
+    const r = applyTheoremFn(st, noAuditor, 'sup', ['seq aₙ'], 's', ['B']);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.state!.props['s.p']!.color).toBe('blue');
+    expect(r.state!.props['s.r']!.color).toBe('blue');
+    // 放宽只进前提侧：输出公式不随学生的写法变，仍是指标形 ≤（裁决 #14 的输出二分不变）
+    expect(r.state!.props['s.p']!.formula).toEqual(fa('n', 'Nat', le(aₙ, vr('s', 'Real'))));
+  });
+  it('㉒ B2 双原子全严格：wei 条件写作 ∃M,m, ∀n, m<aₙ ∩ aₙ<M（蓝）→ ok，w.r 蓝', () => {
+    let st = seqScenario('wei', ex('M', 'Real', ex('m', 'Real', fa('n', 'Nat', andS(lt(mB, aₙ), lt(aₙ, M))))));
+    st = setColor(st, 'B', 'blue');
+    const r = applyTheoremFn(st, noAuditor, 'wei', ['aₙ'], 'w', ['B']);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.state!.props['w.r']!.color).toBe('blue');
+    expect(r.state!.vars['w']!.active).toBe(true);
+  });
+  it('㉓ B2 逐原子（分水岭）：wei 混合形 m<aₙ ∩ aₙ≤M 与 m≤aₙ ∩ aₙ<M → 均 ok（「全严格」单变体覆盖不到）', () => {
+    const bounded = (lo: Stmt, hi: Stmt) => ex('M', 'Real', ex('m', 'Real', fa('n', 'Nat', andS(lo, hi))));
+    for (const f of [bounded(lt(mB, aₙ), le(aₙ, M)), bounded(le(mB, aₙ), lt(aₙ, M))]) {
+      let st = seqScenario('wei', f);
+      st = setColor(st, 'B', 'blue');
+      const r = applyTheoremFn(st, noAuditor, 'wei', ['aₙ'], 'w', ['B']);
+      expect(r.ok).toBe(true);
+      if (!r.ok) continue;
+      expect(r.state!.props['w.r']!.color).toBe('blue');
+    }
+  });
+  it('㉔ B2 ge→gt：inf 下界写作 ∃ℝ M, ∀ℕ n, aₙ>M（蓝）→ ok，s.p 蓝（指标形输出不变）；对照 sup 不认下界', () => {
+    let st = seqScenario('inf', ex('M', 'Real', fa('n', 'Nat', gt(aₙ, M))));
+    st = setColor(st, 'B', 'blue');
+    const r = applyTheoremFn(st, noAuditor, 'inf', ['seq aₙ'], 's', ['B']);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.state!.props['s.p']!.color).toBe('blue');
+    expect(r.state!.props['s.p']!.formula).toEqual(fa('n', 'Nat', ge(aₙ, vr('s', 'Real'))));
+    // 对照：严格化只把模板的 ≤ 换成 <，方向不翻——aₙ>M 对 sup 条件①仍 E2 第 1 条
+    const r2 = applyTheoremFn(seqScenario('sup', ex('M', 'Real', fa('n', 'Nat', gt(aₙ, M)))), noAuditor, 'sup', ['seq aₙ'], 's', ['B']);
+    expect(r2.ok).toBe(false);
+    expect(r2.feedback[0]!.message).toContain('第 1 条');
+  });
+  it('㉕ B2 条件②：mono_bounded 单调条件写作 ∀ℕ n, aₙ<aₙ₊₁（严格递增）+ 有上界 → ok，L.r 蓝', () => {
+    let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['mono_bounded'] });
+    st = applyConstruct(st, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st;
+    st = applyDecl(st, 'UB', [], ex('M', 'Real', fa('n', 'Nat', le(aₙ, M)))).state ?? st;
+    st = setColor(st, 'UB', 'blue');
+    st = applyDecl(st, 'MB2', [], fa('n', 'Nat', lt(aₙ, aNext))).state ?? st;
+    st = setColor(st, 'MB2', 'blue');
+    const r = applyTheoremFn(st, noAuditor, 'mono_bounded', ['aₙ'], 'L', ['UB', 'MB2']);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.state!.props['L.r']!.color).toBe('blue');
+  });
+  it('㉘ B3 数列双形：上界写成成员形式 lem B = ∃ℝ M, ∀ℝ t, t∈aₙ ⟶ t≤M（蓝）→ ok，s.p/s.r 蓝；输出仍为指标形', () => {
+    let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['sup'] });
+    st = applyConstruct(st, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st;
+    st = declText(st, 'B', '∃ℝ M, ∀ℝ t, t∈aₙ ⟶ t≤M');
+    st = setColor(st, 'B', 'blue');
+    const r = applyTheoremFn(st, noAuditor, 'sup', ['seq aₙ'], 's', ['B']);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.state!.props['s.p']!.color).toBe('blue');
+    expect(r.state!.props['s.r']!.color).toBe('blue');
+    // 成员形式只为不卡学生：输出不随输入写法变，仍是裁决 #14 的指标形式
+    expect(r.state!.props['s.p']!.formula).toEqual(fa('n', 'Nat', le(aₙ, vr('s', 'Real'))));
+  });
+  it('㉙ B3∘B2：成员形式 + 严格 t<M → ok；inf 成员形式 t≥M 镜像 → ok', () => {
+    let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['sup'] });
+    st = applyConstruct(st, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st;
+    st = declText(st, 'B', '∃ℝ M, ∀ℝ t, t∈aₙ ⟶ t<M');
+    st = setColor(st, 'B', 'blue');
+    const sup = applyTheoremFn(st, noAuditor, 'sup', ['seq aₙ'], 's', ['B']);
+    expect(sup.ok).toBe(true);
+    if (sup.ok) expect(sup.state!.props['s.p']!.color).toBe('blue');
+
+    let st2 = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['inf'] });
+    st2 = applyConstruct(st2, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st2;
+    st2 = declText(st2, 'B', '∃ℝ M, ∀ℝ t, t∈aₙ ⟶ t≥M');
+    st2 = setColor(st2, 'B', 'blue');
+    const inf = applyTheoremFn(st2, noAuditor, 'inf', ['seq aₙ'], 's', ['B']);
+    expect(inf.ok).toBe(true);
+    if (inf.ok) {
+      expect(inf.state!.props['s.p']!.color).toBe('blue');
+      expect(inf.state!.props['s.p']!.formula).toEqual(fa('n', 'Nat', ge(aₙ, vr('s', 'Real'))));
+    }
+  });
+  it('㉚ 含灰支不染色不因放宽失效：严格上界承载者灰 → 输出灰；严格蓝 + 非严格灰重复 → 仍蓝（冗余灰不拖累）', () => {
+    const strict = ex('M', 'Real', fa('n', 'Nat', lt(aₙ, M)));
+    const r = applyTheoremFn(seqScenario('sup', strict), noAuditor, 'sup', ['seq aₙ'], 's', ['B']);   // B 未染色即灰
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.state!.props['s.p']!.color).toBe('gray');
+      expect(r.state!.props['s.r']!.color).toBe('gray');
+    }
+    let st = seqScenario('sup', strict);
+    st = setColor(st, 'B', 'blue');
+    // G 灰、内容是模板原形（非严格）——同一条件的另一种写法由灰命题承载，不得拖累蓝承载者
+    st = applyDecl(st, 'G', [], ex('M', 'Real', fa('n', 'Nat', le(aₙ, M)))).state ?? st;
+    const r2 = applyTheoremFn(st, noAuditor, 'sup', ['seq aₙ'], 's', ['B', 'G']);
+    expect(r2.ok).toBe(true);
+    if (r2.ok) {
+      expect(r2.state!.props['s.p']!.color).toBe('blue');
+      expect(r2.state!.props['s.r']!.color).toBe('blue');
+    }
+  });
+  it('㉜ 拼合兜底含灰 + 严格变体：条件② aₙ<aₙ₊₁ 仅由 [F1′(灰),F2] 并集承载 → ok；无单独承载者，兜底见池内灰 → 输出灰', () => {
+    // ⑩ 的严格版：灰输出只能来自兜底分支（逐成员收承载色时三人均不命中）——证明放宽后的 carried
+    // 仍走整池并集路径，且严格 lt 变体经守卫递归消解后与模板 lt 变体 α-一致
+    let st = fallbackScenario(true);
+    st = setColor(st, 'F1', 'gray');
+    st = setColor(st, 'F2', 'yellow');
+    const r = applyTheoremFn(st, noAuditor, 'mono_bounded', ['aₙ'], 'L', ['UB', 'F1', 'F2']);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.state!.props['L.r']!.color).toBe('gray');
+  });
+  it('㉝ 对照：成员形双形只挂 sup/inf——mono_bounded 的有上界条件写成成员形式仍 E2 第 1 条', () => {
+    // 池里只放成员形式上界：条件①（指标形 ∃M, ∀n, aₙ≤M）对它是结构失配——事实是 ∃（规则 6 要 ∀），
+    // 规则 7 的见证代入也配不出成员形式。不放单调条件 MB 进池：规则 7 会以 M:=aₙ₊₁ 让 MB 单独
+    // 「承载」条件①（`∀n, aₙ≤aₙ₊₁` 并不蕴含一致上界——matchEstablished 规则 7 见证取 Seq 排序项的
+    // 既有健全性洞，先于裁决 #15 存在，本处约束禁改 audit 规则，另案裁决）
+    let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['mono_bounded'] });
+    st = applyConstruct(st, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st;
+    st = applyDecl(st, 'UBM', [], ex('M', 'Real', fa('t', 'Real', imp(atom('in', vr('t', 'Real'), aₙ), le(vr('t', 'Real'), M))))).state ?? st;
+    st = setColor(st, 'UBM', 'blue');
+    const r = applyTheoremFn(st, noAuditor, 'mono_bounded', ['aₙ'], 'L', ['UBM']);
+    expect(r.ok).toBe(false);
+    expect(r.feedback[0]!.code).toBe('E2_PRECONDITION_MISSING');
+    expect(r.feedback[0]!.message).toContain('第 1 条');
+  });
+  it('㉞ 集合参数（⟹ 右侧正位置）：comp 条件①写 ∀x∈A, ∀y∈B ⟶ x<y（严格）→ 被 B2 承载；少给非空仍 E2 第 2 条', () => {
+    let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['comp'] });
+    st = applyConstruct(st, { name: 'A', sort: 'RSet', kind: 'new' }).state ?? st;
+    st = applyConstruct(st, { name: 'B', sort: 'RSet', kind: 'new' }).state ?? st;
+    const x = vr('x', 'Real');
+    const y = vr('y', 'Real');
+    const inAB = andS(atom('in', x, vr('A', 'RSet')), atom('in', y, vr('B', 'RSet')));
+    st = applyDecl(st, 'C1', [], fa('x', 'Real', fa('y', 'Real', imp(inAB, lt(x, y))))).state ?? st;
+    st = setColor(st, 'C1', 'blue');
+    // ③ 的放宽版对照：条件①被严格写法承载，但条件②（A 非空）缺失——不得因放宽蒙混
+    const r0 = applyTheoremFn(st, noAuditor, 'comp', ['A', 'B'], 'c', ['C1']);
+    expect(r0.ok).toBe(false);
+    expect(r0.feedback[0]!.message).toContain('第 2 条');
+    st = applyDecl(st, 'C2', [], ex('x', 'Real', atom('in', x, vr('A', 'RSet')))).state ?? st;
+    st = setColor(st, 'C2', 'yellow');
+    st = applyDecl(st, 'C3', [], ex('y', 'Real', atom('in', y, vr('B', 'RSet')))).state ?? st;
+    st = setColor(st, 'C3', 'yellow');
+    const r = applyTheoremFn(st, noAuditor, 'comp', ['A', 'B'], 'c', ['C1', 'C2', 'C3']);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.state!.props['c.r']!.color).toBe('blue');   // 条件①蓝承载 > ②③黄
+  });
 });
 
 describe('applyJudgedFn 判定型', () => {
@@ -327,5 +509,68 @@ describe('applyJudgedFn 判定型', () => {
     expect(r.ok).toBe(true);
     expect(r.state!.props['Q']!.color).toBe('green');
     expect(r.state!.edges.some((e) => e.premises.includes('P') && e.conclusion === 'Q')).toBe(true);
+  });
+  it('㉖ 对照（健全性钉）：cauchy 前提写 abs(aₙ-aₘ)≤ε → 仍 E2 前提侧（模板是 <，不反向放宽成 ≤）', () => {
+    // ≤ε 版 Cauchy 是更弱的前提（与 <ε 版等价需 ε/2 推理，不是结构蕴含）——接受它不健全
+    let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['cauchy'] });
+    st = applyConstruct(st, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st;
+    st = applyDecl(st, 'Q', [], ex('a', 'Real', limOf(aₙ, vr('a', 'Real')))).state ?? st;
+    st = setColor(st, 'Q', 'green');
+    const d = parseDeclStep('lem P = ∀ℝ ε>0, ∃ℕ N, ∀ℕ n, ∀ℕ m, n>N ∩ m>N ⟶ abs(aₙ-aₘ)≤ε', { aₙ: 'Seq' });
+    expect(d.ok).toBe(true);
+    if (!d.ok) return;
+    const decl = applyDecl(st, 'P', d.value.params, d.value.formula);
+    expect(decl.ok).toBe(true);
+    if (!decl.ok) return;
+    const r = applyJudgedFn(decl.state!, noAuditor, 'cauchy', 'Q', 'P', ['aₙ']);
+    expect(r.ok).toBe(false);
+    expect(r.feedback[0]!.code).toBe('E2_PRECONDITION_MISSING');
+    expect(r.feedback[0]!.message).toContain('前提侧');
+  });
+  it('㉗ 对照：conv_bounded 结论写 m<aₙ ∩ aₙ<M（严格有界）→ 仍 E2 结论侧（判定型结论侧锚定 cp，不放宽）', () => {
+    // 定理只给 ≤ 版；「≤有界 ⟹ <有界」要换 M+1，是真实推理，不是学生写下就成立的结论
+    let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['conv_bounded'] });
+    st = applyConstruct(st, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st;
+    st = applyDecl(st, 'Q', [], ex('a', 'Real', limOf(aₙ, vr('a', 'Real')))).state ?? st;
+    st = setColor(st, 'Q', 'green');
+    st = applyDecl(st, 'P', [], ex('M', 'Real', ex('m', 'Real', fa('n', 'Nat', andS(lt(mB, aₙ), lt(aₙ, M)))))).state ?? st;
+    const r = applyJudgedFn(st, noAuditor, 'conv_bounded', 'P', 'Q', ['aₙ']);
+    expect(r.ok).toBe(false);
+    expect(r.feedback[0]!.code).toBe('E2_PRECONDITION_MISSING');
+    expect(r.feedback[0]!.message).toContain('结论侧');
+  });
+  it('㉛ 判定型前提侧放宽、结论侧不放宽（夹具定理：两侧模板都含 ≤；注册表现有判定型前提模板无 ≤/≥，走不到该分支）', () => {
+    // 人造判定型「有界 ⟹ 有上界」：前提模板两个 ≤、结论模板一个 ≤。只在本用例内注入注册表，finally 清除
+    const FIX = '__fixture_bounded_above';
+    THEOREM_FNS[FIX] = {
+      id: FIX, zhName: '夹具：有界⟹有上界', outSort: null,
+      argSpecs: [{ label: 'aₙ', sorts: ['Seq'] }],
+      judged: {
+        premise: (s) => tpl('∃ℝ M, ∃ℝ m, ∀ℕ n, m≤{aₙ} ∩ {aₙ}≤M', s),
+        conclusion: (s) => tpl('∃ℝ M, ∀ℕ n, {aₙ}≤M', s),
+      },
+    };
+    try {
+      const mk = (lo: typeof le | typeof lt, hi: typeof le | typeof lt, c: typeof le | typeof lt) => {
+        let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: [FIX] });
+        st = applyConstruct(st, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st;
+        st = applyDecl(st, 'P', [], ex('M', 'Real', ex('m', 'Real', fa('n', 'Nat', andS(lo(mB, aₙ), hi(aₙ, M)))))).state ?? st;
+        st = setColor(st, 'P', 'green');
+        st = applyDecl(st, 'C', [], ex('M', 'Real', fa('n', 'Nat', c(aₙ, M)))).state ?? st;
+        return st;
+      };
+      // 前提写严格有界 m<aₙ ∩ aₙ<M（更强前提）+ 结论同形 → ok，C 继承绿
+      const ok = applyJudgedFn(mk(lt, lt, le), noAuditor, FIX, 'C', 'P', ['aₙ']);
+      expect(ok.ok).toBe(true);
+      if (ok.ok) expect(ok.state!.props['C']!.color).toBe('green');
+      // 前提同形 + 结论写严格 aₙ<M → E2 结论侧
+      const bad = applyJudgedFn(mk(le, le, lt), noAuditor, FIX, 'C', 'P', ['aₙ']);
+      expect(bad.ok).toBe(false);
+      expect(bad.feedback[0]!.code).toBe('E2_PRECONDITION_MISSING');
+      expect(bad.feedback[0]!.message).toContain('结论侧');
+    } finally {
+      delete THEOREM_FNS[FIX];
+    }
+    expect(THEOREM_FNS[FIX]).toBeUndefined();
   });
 });

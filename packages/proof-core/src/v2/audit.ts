@@ -318,6 +318,80 @@ export function seqNonemptyMatch(target: Stmt, st: LedgerState): MatchResult | n
   return { propId: `结构:${a.name}非空`, via: '数列默认非空（背景规则 seq_nonempty）' };
 }
 
+/**
+ * 条件变体生成（裁决 #15 B2：≤/≥ 正位置逐原子严格化）——**只供定理函数前提关调用**
+ * （theoremfn.ts applyTheoremFn 步骤③ / applyJudgedFn 前提侧），不进 matchEstablished 全局比较器：
+ * 判断语句里 < 与 ≤ 的区分是本质的（negationPair 互否判定、sup_least 只认 le）。
+ *
+ * 数学依据：把子式换成逻辑更强的式子，在**单调位置**上整体更强——量词体、∩/∪ 各支、⟹ 右侧。
+ * 学生对条件模板写严格形式（`aₙ<M`、`m<aₙ ∩ aₙ<M`）是比模板（`aₙ≤M`、`m≤aₙ ∩ aₙ≤M`）更强的
+ * 前提，「所给命题 ⟹ 严格变体 ⟹ 模板」链保持健全，任一变体被承载即条件成立。
+ * - 极性：¬ 之下、⟹ 左侧为反调位置，**不替换**（`¬(x≤y)` 换成 `¬(x<y)` 是削弱：≡x>y 变 ≡x≥y）。
+ * - 单向：只 ≤→<、≥→>；模板本身是 < 的**不**生成 ≤（≤ε 版 Cauchy 是更弱前提，接受它不健全）。
+ * - 逐原子：k 个正位置 ≤/≥ 原子生成 2^k 个变体（子集全枚举，原式居首；不同子集的变体必不同，
+ *   无须去重）；k=0 → 仅原式；k>RELAX_MAX_ATOMS 退化为 [原式, 全严格] 两档（注册表最大 k=2，
+ *   上限只防将来模板爆炸）。
+ * - 项（含 setComp 的 body）不下探：极性在项内无定义；注册表条件模板的 ≤/≥ 都是语句原子。
+ * AST 不可变：未改动的原子按引用共享，输入不被修改。
+ */
+const STRICT_OF: Record<string, string> = { le: 'lt', ge: 'gt' };
+const RELAX_MAX_ATOMS = 4;
+
+function isRelaxable(s: Stmt, positive: boolean): boolean {
+  // 显式比较而非 `pred in STRICT_OF`：`in` 走原型链（'constructor' in {} 为真），非内建谓词名不得漏进表
+  return positive && s.kind === 'atom' && s.args.length === 2 && (s.pred === 'le' || s.pred === 'ge');
+}
+
+/** 按前序收集正位置可严格化的原子（与 rewriteStrict 的遍历顺序一致，变体按下标对位） */
+function collectRelaxSites(s: Stmt, positive: boolean, out: Stmt[]): void {
+  if (isRelaxable(s, positive)) out.push(s);
+  switch (s.kind) {
+    case 'and': case 'or': s.parts.forEach((p) => collectRelaxSites(p, positive, out)); break;
+    case 'implies':
+      collectRelaxSites(s.antecedent, !positive, out);
+      collectRelaxSites(s.consequent, positive, out);
+      break;
+    case 'not': collectRelaxSites(s.inner, !positive, out); break;
+    case 'forall': case 'exists': collectRelaxSites(s.body, positive, out); break;
+    case 'atom': break;
+  }
+}
+
+/** 按极性重写：正位置 ≤/≥ 原子逐个询问 nextSite()（仅在这些原子处调用，与收集同序）决定是否严格化 */
+function rewriteStrict(s: Stmt, positive: boolean, nextSite: () => boolean): Stmt {
+  switch (s.kind) {
+    case 'atom':
+      return isRelaxable(s, positive) && nextSite() ? { ...s, pred: STRICT_OF[s.pred]! } : s;
+    case 'and': case 'or':
+      return { kind: s.kind, parts: s.parts.map((p) => rewriteStrict(p, positive, nextSite)) };
+    case 'implies':
+      return {
+        kind: 'implies',
+        antecedent: rewriteStrict(s.antecedent, !positive, nextSite),
+        consequent: rewriteStrict(s.consequent, positive, nextSite),
+      };
+    case 'not': return { kind: 'not', inner: rewriteStrict(s.inner, !positive, nextSite) };
+    case 'forall': case 'exists':
+      return { kind: s.kind, var: s.var, sort: s.sort, body: rewriteStrict(s.body, positive, nextSite) };
+  }
+}
+
+export function relaxVariants(stmt: Stmt): Stmt[] {
+  const sites: Stmt[] = [];
+  collectRelaxSites(stmt, true, sites);
+  const k = sites.length;
+  if (k === 0) return [stmt];
+  // 每个变体＝一个「哪些原子严格化」的布尔表；k 在上限内按位掩码全枚举（掩码 0 即原式，居首）
+  const subsets: boolean[][] = k > RELAX_MAX_ATOMS
+    ? [sites.map(() => false), sites.map(() => true)]
+    : Array.from({ length: 2 ** k }, (_, mask) => sites.map((_, i) => ((mask >>> i) & 1) === 1));
+  return subsets.map((strict) => {
+    if (strict.every((s) => !s)) return stmt;   // 掩码 0：原式本体（AST 不可变，按引用共享）
+    let i = 0;
+    return rewriteStrict(stmt, true, () => strict[i++]!);
+  });
+}
+
 /** 经典否定互斥（spec §10 机械否定后比对，双向对称） */
 export function negationPair(a: Stmt, b: Stmt): boolean {
   const na = normalizeStmt({ kind: 'not', inner: a });
