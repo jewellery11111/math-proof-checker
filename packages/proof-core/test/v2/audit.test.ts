@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { vr, num, gt, ge, le, lt, inA, fa, ex, imp, andS, atom } from '../../src/v2/builders';
+import { bin } from '../../src/statement';
 import type { Stmt, Sort, Term } from '../../src/types';
 import { matchEstablished, supLeastMatch, negationPair, establishedFacts, seqNonemptyMatch, canonQuant, type EstablishedFact } from '../../src/v2/audit';
 import { alphaEqualSym } from '../../src/matcher';
@@ -76,10 +77,11 @@ describe('boundShape 指标形（裁决 #14：数列 sup 输出二分）', () =>
     expect(r!.propId).toBe('s.p');
     expect(r!.via).toContain('sup_least');
   });
-  it('对照：le 首参既非量词变量也非 Seq 变量 → 不认（裸原子分支只放行 Seq 通项）', () => {
-    // ∀ℕ t, y≤X（canon 后 t∈ℕ ⟹ y≤X）：首参 y 是普通实变量，不是任何对象的上界形状
+  it('对照：U 的 le 首参既非量词变量也非 Seq 变量 → 不认（s.p 用指标形，确保测到的是 U 侧）', () => {
+    // ∀ℕ t, y≤X（canon 后 t∈ℕ ⟹ y≤X）：首参 y 是普通实变量，不是任何对象的上界形状。
+    // 审查 Minor #4：s.p 须用可识别的指标形——否则 s 侧就找不到形状，用例测不到 U 首参
     const yBound = (b: Term): Stmt => fa('t', 'Nat', le(vr('y', 'Real'), b));
-    expect(supLeastMatch(target, [F('s.p', yBound(s), 's'), F('U', yBound(x0))])).toBeNull();
+    expect(supLeastMatch(target, [F('s.p', idx(s), 's'), F('U', yBound(x0))])).toBeNull();
   });
   it('对照：implies 前件不是内建数集 ℕ（普通集合 A）→ 不走指标形分支', () => {
     const odd = (b: Term): Stmt => fa('n', 'Real', imp(inA(vr('n', 'Real'), vr('A', 'RSet')), le(aₙ, b)));
@@ -95,11 +97,28 @@ describe('boundShape 指标形（裁决 #14：数列 sup 输出二分）', () =>
     expect(r).not.toBeNull();
     expect(r!.propId).toBe('s.p');
   });
-  it('裸原子分支（未经 canon 的直接调用形）：首参 Seq 变量 → 集键 aₙ，与成员形交叉配对', () => {
-    // Nat/NatPos 量词在 supLeastMatch 入口即 canon 成 implies 形，裸形只在校外直接构造时出现；
-    // 用 Real 量词（canon 不动）模拟裸原子分支的输入 ∀v, aₙ≤X
+  it('裸原子分支：学生文本 ∀ℝ n, aₙ≤X（Real 量词，canon 不归一）在引擎内即达裸原子分支 → 集键 aₙ，与成员形交叉配对', () => {
+    // Nat/NatPos 量词在 supLeastMatch 入口即 canon 成 implies 形（走 implies 支）；Real 量词不归一，
+    // 学生写 `∀ℝ n, aₙ≤X` 解析为裸原子形 forall n:Real, le(aₙ, X)——裸原子支在引擎内可达（审查 Minor #5）
     const bare = (b: Term): Stmt => fa('n', 'Real', le(aₙ, b));
     const r = supLeastMatch(target, [F('s.p', bare(s), 's'), F('U', mem(x0))]);
+    expect(r).not.toBeNull();
+    expect(r!.propId).toBe('s.p');
+  });
+  // 审查修复（Ruling P5）：指标形两支的 bound X 须为实数值项——不含量词变量 v、递归不含 Seq 变量
+  //（aₙ₊₁ 的下标含 n 但引擎视为不透明名，「v 出现」抓不到，须靠排序判）。否则 ∀ℕ n, aₙ≤aₙ₊₁（单调
+  // 递增条件，mono_bounded 流程里与 s.p 并存）会被当成「aₙ 以 aₙ₊₁ 为上界」→ s≤aₙ₊₁ 假阳性。
+  it('审查修复（Ruling P5）：bound 是 Seq 变量 → 不认——∀ℕ n, aₙ≤aₙ₊₁ ⟹ s≤aₙ₊₁（implies 支与裸原子支同守卫）', () => {
+    const succ = vr('aₙ₊₁', 'Seq');
+    expect(supLeastMatch(le(s, succ), [F('s.p', idx(s), 's'), F('MB', fa('n', 'Nat', le(aₙ, succ)))])).toBeNull();
+    expect(supLeastMatch(le(s, succ), [F('s.p', idx(s), 's'), F('MB2', fa('n', 'Real', le(aₙ, succ)))])).toBeNull();
+  });
+  it('审查修复（Ruling P5）：bound 含量词变量 → 不认——∀ℕ n, aₙ≤n ⟹ s≤n（n 自由）', () => {
+    expect(supLeastMatch(le(s, vr('n', 'Nat')), [F('s.p', idx(s), 's'), F('W', fa('n', 'Nat', le(aₙ, vr('n', 'Nat'))))])).toBeNull();
+  });
+  it('审查修复对照：复合实值 bound（x0+1）仍认——守卫只拒非实数值项，不误拒算术项', () => {
+    const x0p1 = bin('plus', x0, num('1'));
+    const r = supLeastMatch(le(s, x0p1), [F('s.p', idx(s), 's'), F('U', idx(x0p1))]);
     expect(r).not.toBeNull();
     expect(r!.propId).toBe('s.p');
   });

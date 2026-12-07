@@ -207,7 +207,27 @@ export function matchEstablished(target: Stmt, facts: EstablishedFact[], st: Led
 /** 数列通项 aₙ：按 Term 自带的 sort 字段判 Seq（解析时嵌入；boundShape 是纯函数，不查账本） */
 const isSeqVar = (t: Term): boolean => t.kind === 'var' && t.sort === 'Seq';
 /** 内建数集 ℕ：parse 约定为 var 形（name 'ℕ'、sort RSet；canonQuant 的 ℕ 守卫同款） */
-const isNatSet = (t: Term): boolean => t.kind === 'var' && t.name === 'ℕ';
+const isNatSet = (t: Term): boolean => t.kind === 'var' && t.name === 'ℕ' && t.sort === 'RSet';
+
+/**
+ * 值排序（与 smt-translate 的 VALUE_SORTS 同口径；本地另立，不跨模块 import）：可作实数值出现的不等式端点。
+ * 审查修复（Ruling P5）：指标形两支的 bound X 须为**实数值项**——否则 ∀ℕ n, aₙ≤aₙ₊₁（单调递增条件，
+ * mono_bounded 流程里与 s.p 并存）会被当成「aₙ 以 aₙ₊₁ 为上界」，s≤aₙ₊₁ 假阳性。判据两条：
+ * ① X 不含**量词变量 v**（∀ℕ n, aₙ≤n 的 bound 是哑变量 n）；② 递归遍历，每个 var 的 sort ∈ VALUE_SORTS
+ *（aₙ₊₁ 的下标含 n 但引擎视为不透明名，「v 出现」抓不到，须靠排序判）。复合项递归；
+ * const/apply/rangeOf/interval/setComp 非实数值项 → 拒（与 isRealValuedTerm 同口径）。
+ */
+const VALUE_SORTS: ReadonlySet<Sort> = new Set(['Real', 'RealPos', 'Rat', 'RatPos', 'Int', 'Nat', 'NatPos']);
+function isRealValuedBound(x: Term, v: string): boolean {
+  switch (x.kind) {
+    case 'num': return true;
+    case 'var': return x.name !== v && VALUE_SORTS.has(x.sort);
+    case 'abs': return isRealValuedBound(x.inner, v);
+    case 'binop': return isRealValuedBound(x.left, v) && isRealValuedBound(x.right, v);
+    case 'pow': return isRealValuedBound(x.base, v) && isRealValuedBound(x.exp, v);
+    default: return false;   // const / rangeOf / interval / apply / setComp：非实数值项
+  }
+}
 
 /**
  * 上界命题形状提取：∀t (t∈A ⟶ t≤X) 或 ∀t∈Nat t≤X → { set, X }；非该形状返回 null。
@@ -216,7 +236,8 @@ const isNatSet = (t: Term): boolean => t.kind === 'var' && t.name === 'ℕ';
  *
  * 指标形（裁决 #14）：数列的上界也写作 ∀ℕ n, aₙ≤X——canon 后为 ∀n∈ℝ, n∈ℕ ⟹ aₙ≤X（前件是内建数集
  * ℕ、结论 le 的首参是 Seq 变量 aₙ；数列参数的 sup 自裁决 #14 起输出此形）。两个分支各扩一条：
- * implies 分支认「in(v, ℕ) ⟹ le(T:Seq, X)」，裸原子分支认「le(T:Seq, X)」（未经 canon 的直接调用形）。
+ * implies 分支认「in(v, ℕ) ⟹ le(T:Seq, X)」，裸原子分支认「le(T:Seq, X)」（学生文本 ∀ℝ n, aₙ≤X 即此形）。
+ * 两支均要求 bound X 为实数值项（isRealValuedBound，审查修复 Ruling P5）。
  * 集键取序列项 aₙ 这个 Term 本身——与成员形 in(t, aₙ) 的集键同为 aₙ，两形交叉配对可行。
  * 只认 le（s 是上界 ⟹ s≤X 对 x 取 ≤ 才健全；`<` 不认——s 可能等于上界）。
  */
@@ -227,7 +248,7 @@ function boundShape(s: Stmt): { set: Term; bound: Term } | null {
   if (body.kind === 'atom' && body.pred === 'le' && body.args.length === 2) {
     const [l, r] = body.args;
     if (l!.kind === 'var' && l.name === v) return { set: { kind: 'var', name: `ℕ(${v})`, sort: 'RSet' }, bound: r! };
-    if (isSeqVar(l!)) return { set: l!, bound: r! };   // 指标形裸原子（未 canon）：∀v, aₙ≤X
+    if (isSeqVar(l!) && isRealValuedBound(r!, v)) return { set: l!, bound: r! };   // 指标形裸原子（未 canon）：∀v, aₙ≤X
     return null;
   }
   if (body.kind === 'implies') {
@@ -236,8 +257,8 @@ function boundShape(s: Stmt): { set: Term; bound: Term } | null {
       const cons = body.consequent;
       if (cons.kind === 'atom' && cons.pred === 'le') {
         if (cons.args[0]!.kind === 'var' && cons.args[0]!.name === v) return { set: ante.args[1]!, bound: cons.args[1]! };
-        // 指标形 canon 后：∀v, v∈ℕ ⟹ aₙ≤X（前件须是内建数集 ℕ，普通集合的前件不走此支）
-        if (cons.args.length === 2 && isNatSet(ante.args[1]!) && isSeqVar(cons.args[0]!)) {
+        // 指标形 canon 后：∀v, v∈ℕ ⟹ aₙ≤X（前件须是内建数集 ℕ，普通集合的前件不走此支；X 须为实数值项）
+        if (cons.args.length === 2 && isNatSet(ante.args[1]!) && isSeqVar(cons.args[0]!) && isRealValuedBound(cons.args[1]!, v)) {
           return { set: cons.args[0]!, bound: cons.args[1]! };
         }
       }
@@ -252,6 +273,7 @@ function boundShape(s: Stmt): { set: Term; bound: Term } | null {
  * 走结构通道而非 CAD——CAD 判不了 ∀t∈A。
  * 上界命题的形状由 boundShape 识别：成员形（∀t, t∈A ⟹ t≤X）与指标形（∀ℕ n, aₙ≤X，裁决 #14）都认，
  * 集键相同即视为同集——数列的 s.p（指标形）可与成员形/指标形的学生上界命题交叉配对。
+ * 指标形的 X 须为实数值项（审查修复 Ruling P5：∀ℕ n, aₙ≤aₙ₊₁ 是单调条件，不是上界命题）。
  */
 export function supLeastMatch(target0: Stmt, facts0: EstablishedFact[]): MatchResult | null {
   const target = canonQuant(target0);

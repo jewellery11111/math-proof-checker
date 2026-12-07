@@ -195,4 +195,38 @@ describe('裁决 #14：数列 sup 输出二分，s.r 指标形下游（结构通
     expect(r.state!.props['M1']!.color).toBe('blue');
     expect(r.state!.vars['n']!.active).toBe(true);
   });
+  it('⒛b 审查修复（Ruling P5）：bound 非实数值项的两条探针均被拒——MB ⟹ s≤aₙ₊₁、∀ℕ n,aₙ≤n ⟹ s≤n → E5_NOT_AUDITABLE', () => {
+    // 同 ⒚ 的真实状态：sup 后 MB = ∀ℕ n, aₙ≤aₙ₊₁ 蓝（单调递增条件，mono_bounded 流程里与 s.p 并存）。
+    // 修复前：MB 经 canon 后结论首参是 Seq 变量 aₙ，boundShape 把它当成「aₙ 以 aₙ₊₁ 为上界」，
+    // judge(['MB'],'Q1') 对 Q1 = s≤aₙ₊₁ 给出 ok（「本步用到：MB、s.p」）——背景规则假阳性
+    let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['sup'] });
+    st = applyConstruct(st, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st;
+    st = applyDecl(st, 'B', [], ex('M', 'Real', fa('n', 'Nat', le(vr('aₙ', 'Seq'), vr('M', 'Real'))))).state ?? st;
+    st = setColor(st, 'B', 'blue');
+    const sup = applyTheoremFn(st, noAuditor, 'sup', ['seq aₙ'], 's', ['B']);
+    expect(sup.ok).toBe(true);
+    if (!sup.ok) return;
+    st = sup.state!;
+    st = applyDecl(st, 'MB', [], fa('n', 'Nat', le(vr('aₙ', 'Seq'), vr('aₙ₊₁', 'Seq')))).state ?? st;
+    st = setColor(st, 'MB', 'blue');
+    // 探针①：s≤aₙ₊₁（aₙ₊₁ 按后继下标约定解析为 Seq）
+    const q1 = parseDeclStep('lem Q1 = s≤aₙ₊₁', envOfState(st));
+    expect(q1.ok).toBe(true);
+    if (!q1.ok) return;
+    st = applyDecl(st, 'Q1', q1.value.params, q1.value.formula).state ?? st;
+    const r1 = judge(st, noAuditor, ['MB'], 'Q1');
+    expect(r1.ok).toBe(false);
+    expect(r1.feedback[0]!.code).toBe('E5_NOT_AUDITABLE');
+    // 探针②：W = ∀ℕ n, aₙ≤n ⟹ s≤n（n 自由）。W 先声明（n 作量词变量），再构造 ℕ n 供 Q2 引用
+    st = applyDecl(st, 'W', [], fa('n', 'Nat', le(vr('aₙ', 'Seq'), vr('n', 'Nat')))).state ?? st;
+    st = setColor(st, 'W', 'blue');
+    st = applyConstruct(st, { name: 'n', sort: 'Nat', kind: 'new' }).state ?? st;
+    const q2 = parseDeclStep('lem Q2 = s≤n', envOfState(st));
+    expect(q2.ok).toBe(true);
+    if (!q2.ok) return;
+    st = applyDecl(st, 'Q2', q2.value.params, q2.value.formula).state ?? st;
+    const r2 = judge(st, noAuditor, ['W'], 'Q2');
+    expect(r2.ok).toBe(false);
+    expect(r2.feedback[0]!.code).toBe('E5_NOT_AUDITABLE');
+  });
 });
