@@ -4,6 +4,7 @@ import { applyDecl, applyConstruct } from '../../src/v2/decl';
 import { applyNotice } from '../../src/v2/notice';
 import { applyTheoremFn, applyJudgedFn } from '../../src/v2/theoremfn';
 import { setColor, activateVar } from '../../src/v2/ledger';
+import { parseDeclStep } from '../../src/v2/statements';
 import { atom, vr, num, fa, ex, ge, le, gt, eqS, andS, imp } from '../../src/statement';
 import { substStmt } from '../../src/matcher';
 import type { Term } from '../../src/types';
@@ -272,5 +273,25 @@ describe('applyJudgedFn 判定型', () => {
     const r = applyJudgedFn(st, noAuditor, 'conv_bounded', 'P', 'Q', ['aₙ']);
     expect(r.ok).toBe(true);
     expect(r.state!.props['P']!.color).toBe('green');
+  });
+  it('⒙ B4+B5（裁决 #12/#13）：Cauchy 条件文本声明通过（aₘ 不再未知变量）且 cauchy 判定 ok', () => {
+    // 修复前：学生写 `aₘ` 报「未知变量」，Cauchy 条件在 UI 写不出。cauchy 是判定型纯模板匹配，
+    // 不需要 CAD → noAuditor。Q（结论侧，收敛）用 statement builders；P（前提侧，Cauchy 条件）
+    // 用学生文本经 parseDeclStep 解析（env 含 aₙ:Seq）再 applyDecl
+    let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['cauchy'] });
+    st = applyConstruct(st, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st;
+    st = applyDecl(st, 'Q', [], ex('a', 'Real', limOf(vr('aₙ', 'Seq'), vr('a', 'Real')))).state ?? st;
+    st = setColor(st, 'Q', 'green');
+    const d = parseDeclStep('lem P = ∀ℝ ε>0, ∃ℕ N, ∀ℕ n, ∀ℕ m, n>N ∩ m>N ⟶ abs(aₙ-aₘ)<ε', { aₙ: 'Seq' });
+    expect(d.ok).toBe(true);
+    if (!d.ok) return;
+    const decl = applyDecl(st, 'P', d.value.params, d.value.formula);
+    expect(decl.ok).toBe(true);
+    if (!decl.ok) return;
+    st = decl.state!;
+    const r = applyJudgedFn(st, noAuditor, 'cauchy', 'Q', 'P', ['aₙ']);
+    expect(r.ok).toBe(true);
+    expect(r.state!.props['Q']!.color).toBe('green');
+    expect(r.state!.edges.some((e) => e.premises.includes('P') && e.conclusion === 'Q')).toBe(true);
   });
 });

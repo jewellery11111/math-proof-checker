@@ -250,7 +250,15 @@ class Parser {
       this.local[name] = elemSort;
       if (this.lx.take(',') === null) throw new Error('量词后缺逗号');
       const body = this.expr();
-      return { kind: quant, var: name, sort: elemSort, body: { kind: 'implies', antecedent: { kind: 'atom', pred: 'in', args: [this.localVar(name), setTerm] }, consequent: body } };
+      // 限制（x∈S）按量词分流（B4，裁决 #12）——此前 ∀/∃ 一律产 implies，`∃t∈A, P` 读作
+      // 「∃t, t∈A ⟹ P」对 t∉A 空洞恒真，且与 canonQuant 对 typed `∃ℕ n` 的合取形不可比：
+      // ∀ 形：限制作前件（全称弱化，保持健全）；∃ 形：限制作合取（存在强化，防空洞真）
+      // （与 audit.ts canonQuant ∃ 分支同款——∃ 绝不能前件化）
+      const guard: Stmt = { kind: 'atom', pred: 'in', args: [this.localVar(name), setTerm] };
+      const wrapped: Stmt = quant === 'forall'
+        ? { kind: 'implies', antecedent: guard, consequent: body }
+        : { kind: 'and', parts: [guard, body] };
+      return { kind: quant, var: name, sort: elemSort, body: wrapped };
     }
     throw new Error('量词 binder 无法解析');
   }
@@ -290,6 +298,11 @@ class Parser {
         // 后继下标约定：Baseₙ₊₁ 按 Baseₙ 的排序放行（名字保持原文；区间列条件需要）
         const base = name.replace(/ₙ₊₁$/, 'ₙ');
         if (base !== name && this.sortOfName(base) !== null) return { kind: 'var', name, sort: this.sortOfName(base)! };
+        // 同基名异指标：Xₘ（尾字符为下标字母 ₐ–ₜ）若 Xₙ 在账本 → 以 Xₙ 的排序放行（与 theorems.ts tpl 的
+        // SUB_TAIL 残留规则同款：aₘ 与 aₙ 是同族通项、指标不同）。B5（裁决 #13）：Cauchy 条件
+        // abs(aₙ-aₘ)<ε 的 aₘ 此前报未知变量。顺序：先试 ₙ₊₁ 再试异指标（ₙ₊₁ 尾字符 ₁ 不在 [ₐ-ₜ]，不冲突）
+        const baseSub = name.replace(/[ₐ-ₜ]$/, 'ₙ');
+        if (baseSub !== name && this.sortOfName(baseSub) !== null) return { kind: 'var', name, sort: this.sortOfName(baseSub)! };
         throw new Error(`未知变量「${name}」`);
       }
       return this.localVar(name);

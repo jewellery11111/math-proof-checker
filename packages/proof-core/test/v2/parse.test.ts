@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import type { Sort } from '../../src/types';
 import { parseTerm, parseFormula } from '../../src/v2/parse';
+import { ex, fa, imp, andS, inA, vr, num, gt } from '../../src/v2/builders';
+import { alphaEqualSym } from '../../src/matcher';
+import { canonQuant } from '../../src/v2/audit';
 
 // 控制器裁决 Q3：env 增加 n:'Nat'（简报测试文本逐字保留，'2**(-n)+1'、'[0,1/n]' 需要它）
 const env: Record<string, Sort> = { s: 'Real', x0: 'Real', m: 'Nat', n: 'Nat', A: 'RSet', aₙ: 'Seq' };
@@ -83,5 +86,69 @@ describe('终审修复波：⟶ 优先级与 *引用排序关', () => {
     const r = parseFormula('(ℝ *m) m>0', { m: 'Nat' });
     expect(r.ok).toBe(false);
     expect(r.ok === false && r.reason).toContain('排序不符');
+  });
+});
+
+describe('B4 ∃∈ binder 合取化（裁决 #12）', () => {
+  // ∃ 绝不能前件化：「∃t, t∈A ⟹ P」对 t∉A 空洞恒真。此前 ∀/∃ 一律产 implies，
+  // 且与 canonQuant 对 typed `∃ℕ n` 的合取形不可比。
+  it('∃t∈A, t>0（A:RSet）解析为 exists t:Real, and[in(t,A), gt(t,0)]', () => {
+    const r = parseFormula('∃t∈A, t>0', env);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.formula).toEqual(ex('t', 'Real', andS(inA(vr('t', 'Real'), vr('A', 'RSet')), gt(vr('t', 'Real'), num('0')))));
+    expect(r.value.params).toEqual([]);
+  });
+  it('∀t∈A, t>0 仍解析为 forall t:Real, implies[in(t,A), gt(t,0)]（全称前件化不变）', () => {
+    const r = parseFormula('∀t∈A, t>0', env);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.formula).toEqual(fa('t', 'Real', imp(inA(vr('t', 'Real'), vr('A', 'RSet')), gt(vr('t', 'Real'), num('0')))));
+  });
+  it('∃n∈ℕ, aₙ>s-1 解析为 exists n:Real, and[in(n,ℕ), …]，与 typed ∃ℕ n 形 canon 后完全同形且 α-equal', () => {
+    // Ruling P1：ℕ 是内建数集常量、不在 env → elemSort 兜底 Real（SET_ELEM_SORT 对 ℕ/RSet/Seq 同样映射 Real），
+    // canonQuant(Nat) 把 typed 形合取化为同一形状
+    const env2: Record<string, Sort> = { s: 'Real', aₙ: 'Seq' };
+    const member = parseFormula('∃n∈ℕ, aₙ>s-1', env2);
+    const typed = parseFormula('∃ℕ n, aₙ>s-1', env2);
+    expect(member.ok).toBe(true);
+    expect(typed.ok).toBe(true);
+    if (!member.ok || !typed.ok) return;
+    expect(member.value.formula).toEqual(ex('n', 'Real', andS(
+      inA(vr('n', 'Real'), vr('ℕ', 'RSet')),
+      gt(vr('aₙ', 'Seq'), { kind: 'binop', op: 'minus', left: vr('s', 'Real'), right: num('1') }),
+    )));
+    expect(canonQuant(member.value.formula)).toEqual(canonQuant(typed.value.formula));
+    expect(alphaEqualSym(canonQuant(member.value.formula), canonQuant(typed.value.formula))).toBe(true);
+  });
+  it('∃n∈ℕ, n>0（体引用绑定变量）：binder 形与 typed 形 canon 后 α-equal', () => {
+    const member = parseFormula('∃n∈ℕ, n>0', { A: 'RSet' });
+    const typed = parseFormula('∃ℕ n, n>0', { A: 'RSet' });
+    expect(member.ok && typed.ok).toBe(true);
+    if (!member.ok || !typed.ok) return;
+    // 体为合取形而非蕴含形（防空洞真）
+    expect(member.value.formula.kind === 'exists' && member.value.formula.body.kind).toBe('and');
+    expect(alphaEqualSym(canonQuant(member.value.formula), canonQuant(typed.value.formula))).toBe(true);
+  });
+});
+
+describe('B5 下标族放行（裁决 #13）', () => {
+  // 同基名异指标：aₘ 与 aₙ 是同族通项、指标不同（theorems.ts tpl 的 SUB_TAIL 残留规则同款）
+  it('aₘ 可解析（env 含 aₙ:Seq）：以 aₙ 的排序放行，名字保持原文', () => {
+    expect(parseTerm('aₘ', env)).toEqual({ ok: true, value: { kind: 'var', name: 'aₘ', sort: 'Seq' } });
+  });
+  it('env 无 aₙ 时 aₘ 仍报未知变量', () => {
+    const r = parseTerm('aₘ', { A: 'RSet' });
+    expect(r.ok).toBe(false);
+    expect(r.ok === false && r.reason).toContain('未知变量「aₘ」');
+  });
+  it('后继规则不受影响：aₙ₊₁ 仍按基名 aₙ 的排序放行', () => {
+    expect(parseTerm('aₙ₊₁', env)).toEqual({ ok: true, value: { kind: 'var', name: 'aₙ₊₁', sort: 'Seq' } });
+  });
+  it('规则边界：尾字符非下标字母（aₘ₊₁）不触发异指标规则；基名异族（bₘ）不借用 aₙ 的排序', () => {
+    expect(parseTerm('aₘ₊₁', env).ok).toBe(false);
+    const r = parseTerm('bₘ', env);
+    expect(r.ok).toBe(false);
+    expect(r.ok === false && r.reason).toContain('未知变量「bₘ」');
   });
 });
