@@ -69,19 +69,23 @@ export interface MatchResult { propId: string; via: string }
  * ℕ 约定归一（spec 2.1 注 2）：ℕ/ℤ 排序的量词与"∈ℕ/∈ℤ 前件蕴含"互为同一命题的两种写法。
  * 集合参数的定理模板用成员形式（t∈{A}），学生声明常用排序形式（∀ℕ t）——归一到成员形式后可比
  * （数列参数的 sup/inf 模板自裁决 #10 起直接用指标形式，双方同形可比）。
+ * NatPos（ℕ*）与 Nat 同归一（B1，裁决 #11）：引擎语义 ℕ=ℕ*={1,2,…}（语义 pin #1），SMT 层
+ * INT_SORTS 早已同等（smt-translate.ts）；同文件 NAT_TRIVIAL/NAT_FAMILY、pretty SORT_ZH 同此约定。
+ * 注意：qed.ts 结论组比对不经 canonQuant（用原始 alphaEqualSym）——结论组写 ∃ℕ* 而学生写 ∃ℕ 仍不过，
+ * 另案裁决，本归一不改 qed。
  */
 export function canonQuant(s: Stmt): Stmt {
   switch (s.kind) {
     case 'forall': case 'exists': {
-      if (s.sort === 'Nat' || s.sort === 'Int') {
-        const setName = s.sort === 'Nat' ? 'ℕ' : 'ℤ';
+      if (s.sort === 'Nat' || s.sort === 'NatPos' || s.sort === 'Int') {
+        const setName = s.sort === 'Int' ? 'ℤ' : 'ℕ';   // Nat/NatPos → ℕ，Int → ℤ
         const guard: Stmt = { kind: 'atom', pred: 'in', args: [{ kind: 'var', name: s.var, sort: 'Real' }, { kind: 'var', name: setName, sort: 'RSet' }] };
         const inner: Stmt = s.kind === 'forall'
           ? { kind: 'implies', antecedent: guard, consequent: s.body }   // 限制作前件（全称弱化，保持健全）
           : { kind: 'and', parts: [guard, s.body] };                     // 限制作合取（存在强化，防空洞真）
         return { kind: s.kind, var: s.var, sort: 'Real', body: canonQuant(inner) };
       }
-      const sort2: Sort = s.sort;   // 上分支已截住 Nat/Int，此处恒为原排序（终审 M6：删恒假比较）
+      const sort2: Sort = s.sort;   // 上分支已截住 Nat/NatPos/Int，此处恒为原排序（终审 M6：删恒假比较）
       return { kind: s.kind, var: s.var, sort: sort2, body: canonQuant(s.body) };
     }
     case 'atom': return s;

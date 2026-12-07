@@ -208,6 +208,17 @@ describe('applyTheoremFn 四道关卡', () => {
       fa('t', 'Real', imp(atom('in', vr('t', 'Real'), vr('aₙ', 'Seq')), ge(vr('t', 'Real'), vr('s', 'Real')))),
     );
   });
+  it('⒘ B1 ℕ* 归一（裁决 #11）：上界写作 ∃ℝ M, ∀ℕ* n, aₙ≤M（蓝）→ 前提关放行，s.p/s.r 蓝', () => {
+    // 修复前：canonQuant 漏 NatPos，∀ℕ* n 原样保留 sort NatPos，与模板 ∀ℕ n 在 matcher 因排序不同判不等 → E2
+    let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['sup'] });
+    st = applyConstruct(st, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st;
+    st = applyDecl(st, 'B', [], ex('M', 'Real', fa('n', 'NatPos', le(vr('aₙ', 'Seq'), vr('M', 'Real'))))).state ?? st;
+    st = setColor(st, 'B', 'blue');
+    const r = applyTheoremFn(st, noAuditor, 'sup', ['seq aₙ'], 's', ['B']);
+    expect(r.ok).toBe(true);
+    expect(r.state!.props['s.p']!.color).toBe('blue');
+    expect(r.state!.props['s.r']!.color).toBe('blue');
+  });
 });
 
 describe('applyJudgedFn 判定型', () => {

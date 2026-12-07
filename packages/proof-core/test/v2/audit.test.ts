@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { vr, num, gt, ge, le, lt, inA, fa, ex, imp, andS, atom } from '../../src/v2/builders';
 import type { Stmt, Sort } from '../../src/types';
-import { matchEstablished, supLeastMatch, negationPair, establishedFacts, seqNonemptyMatch, type EstablishedFact } from '../../src/v2/audit';
+import { matchEstablished, supLeastMatch, negationPair, establishedFacts, seqNonemptyMatch, canonQuant, type EstablishedFact } from '../../src/v2/audit';
+import { alphaEqualSym } from '../../src/matcher';
 import { initLedger, assertedForm } from '../../src/v2/types';
 import { declareProp, declareVar, setColor, activateVar } from '../../src/v2/ledger';
 import { mkLedger } from './helpers';
@@ -104,6 +105,41 @@ describe('经典否定互斥', () => {
   });
   it('非互斥：x>s 与 y>s', () => {
     expect(negationPair(gt(vr('x0', 'Real'), vr('s', 'Real')), gt(vr('y', 'Real'), vr('s', 'Real')))).toBe(false);
+  });
+});
+
+describe('B1 ℕ* 归一（NatPos 与 Nat 同等 canonQuant，裁决 #11）', () => {
+  // 引擎语义 ℕ=ℕ*={1,2,…}（语义 pin #1；SMT 层 INT_SORTS 早已同等）——canonQuant 是「同一命题两种
+  // 写法归一」的归属地，NatPos 须与 Nat 同归一为 in(·,ℕ) 成员形式，否则 ∀ℕ* 与 ∀ℕ 在 matcher 因排序不同判不等
+  const stSeq = () => {
+    let st = mkLedger();
+    st = declareVar(st, { name: 'aₙ', sort: 'Seq', active: true, props: [] });
+    st = declareVar(st, { name: 'M', sort: 'Real', active: true, props: [] });
+    return st;
+  };
+  it('∀ 形：matchEstablished(canon(∀ℕ n, aₙ≤M), [canon(∀ℕ* n, aₙ≤M)]) 非 null', () => {
+    const target = canonQuant(fa('n', 'Nat', le(vr('aₙ', 'Seq'), vr('M', 'Real'))));
+    const fact = canonQuant(fa('n', 'NatPos', le(vr('aₙ', 'Seq'), vr('M', 'Real'))));
+    const r = matchEstablished(target, [F('B', fact)], stSeq());
+    expect(r).not.toBeNull();
+    expect(r!.propId).toBe('B');
+  });
+  it('∃ 形：∃ℕ* n, P 与 ∃ℕ n, P canon 后 α-equal，且为合取形（∃ 绝不前件化）', () => {
+    const P = gt(vr('n', 'Nat'), num('0'));
+    const star = canonQuant(ex('n', 'NatPos', P));
+    const nat = canonQuant(ex('n', 'Nat', P));
+    expect(alphaEqualSym(star, nat)).toBe(true);
+    expect(star).toEqual(ex('n', 'Real', andS(inA(vr('n', 'Real'), vr('ℕ', 'RSet')), P)));
+  });
+  it('对照：∀ℝ n / ∀ℤ n 与 ∀ℕ n 不互认（Real 不归一、ℤ 守卫是另一集合，排序仍区分）', () => {
+    const body = le(vr('aₙ', 'Seq'), vr('M', 'Real'));
+    const nat = canonQuant(fa('n', 'Nat', body));
+    const real = canonQuant(fa('n', 'Real', body));
+    const int = canonQuant(fa('n', 'Int', body));
+    expect(matchEstablished(nat, [F('R', real)], stSeq())).toBeNull();
+    expect(matchEstablished(real, [F('N', nat)], stSeq())).toBeNull();
+    expect(matchEstablished(nat, [F('Z', int)], stSeq())).toBeNull();
+    expect(matchEstablished(int, [F('N2', nat)], stSeq())).toBeNull();
   });
 });
 
