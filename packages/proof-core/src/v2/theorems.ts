@@ -60,11 +60,12 @@ export function buildOutputs(def: TheoremFnDef, subs: Subs, outName: string): Bu
 
 const SET_SORTS: Sort[] = ['RSet', 'Seq', 'IntSeq', 'IntvSeq', 'IntvSeqOpen', 'IntvSeqClosed'];
 
-// 确界原理的**条件模板**按参数排序二分（2026-12-03 裁决 #10）：数列参数走**指标形式**
-// （∀ℕ n, aₙ≤M，学生自然语言写法），集合参数保持**成员形式**（∀t, t∈A ⟶ t≤M）。
-// 输出命题**不二分**（两分支都保持成员形式）：sup_least 背景规则的 boundShape 只认
-// 成员形状，指标形式输出会让"s≤任一上界"的下游判定断链。其余数列定理
-// （mono_bounded/wei/conv_bounded）条件本就是指标形式。
+// 确界原理的**条件模板与输出模板**均按参数排序二分：数列参数走**指标形式**（条件 ∀ℕ n, aₙ≤M；
+// 输出 ∀ℕ n, aₙ≤s / ∀ℝ b>0, ∃ℕ n, aₙ>s-b，学生自然语言写法），集合参数保持**成员形式**
+// （∀t, t∈A ⟶ t≤M / t≤s）。条件二分：2026-12-03 裁决 #10；输出二分：裁决 #14——推翻 #10 原注
+// 「输出命题不二分」：其顾虑是 sup_least 背景规则的 boundShape 只认成员形状，现 boundShape 已认指标形
+// （audit.ts：集键取序列项 aₙ 本身，成员形/指标形上界命题可交叉配对），「s≤任一上界」下游不断链。
+// 区间列参数（IntSeq 族）仍走集合分支。其余数列定理（mono_bounded/wei/conv_bounded）条件本就是指标形式。
 const isSeqArg = (s: Subs): boolean => s.A?.sort === 'Seq';
 
 export const THEOREM_FNS: Record<string, TheoremFnDef> = {
@@ -79,10 +80,15 @@ export const THEOREM_FNS: Record<string, TheoremFnDef> = {
     ],
     outputs: (s) => ({
       varSort: 'Real',
-      props: [
-        { key: 'p', formula: tpl('∀ℝ t, t∈{A} ⟶ t≤{out}', s) },
-        { key: 'r', formula: tpl('∀ℝ b>0, ∃ℝ t, t∈{A} ∩ t>{out}-b', s) },
-      ],
+      props: isSeqArg(s)
+        ? [
+          { key: 'p', formula: tpl('∀ℕ n, {A}≤{out}', s) },              // 上界（数列指标形式，裁决 #14）
+          { key: 'r', formula: tpl('∀ℝ b>0, ∃ℕ n, {A}>{out}-b', s) },    // 逼近（数列指标形式，裁决 #14）
+        ]
+        : [
+          { key: 'p', formula: tpl('∀ℝ t, t∈{A} ⟶ t≤{out}', s) },
+          { key: 'r', formula: tpl('∀ℝ b>0, ∃ℝ t, t∈{A} ∩ t>{out}-b', s) },
+        ],
     }),
   },
   inf: {
@@ -96,10 +102,15 @@ export const THEOREM_FNS: Record<string, TheoremFnDef> = {
     ],
     outputs: (s) => ({
       varSort: 'Real',
-      props: [
-        { key: 'p', formula: tpl('∀ℝ t, t∈{A} ⟶ t≥{out}', s) },
-        { key: 'r', formula: tpl('∀ℝ b>0, ∃ℝ t, t∈{A} ∩ t<{out}+b', s) },
-      ],
+      props: isSeqArg(s)
+        ? [
+          { key: 'p', formula: tpl('∀ℕ n, {A}≥{out}', s) },              // 下界（数列指标形式，裁决 #14）
+          { key: 'r', formula: tpl('∀ℝ b>0, ∃ℕ n, {A}<{out}+b', s) },    // 逼近（数列指标形式，裁决 #14）
+        ]
+        : [
+          { key: 'p', formula: tpl('∀ℝ t, t∈{A} ⟶ t≥{out}', s) },
+          { key: 'r', formula: tpl('∀ℝ b>0, ∃ℝ t, t∈{A} ∩ t<{out}+b', s) },
+        ],
     }),
   },
   fmin: {

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { vr, num, gt, ge, le, lt, inA, fa, ex, imp, andS, atom } from '../../src/v2/builders';
-import type { Stmt, Sort } from '../../src/types';
+import type { Stmt, Sort, Term } from '../../src/types';
 import { matchEstablished, supLeastMatch, negationPair, establishedFacts, seqNonemptyMatch, canonQuant, type EstablishedFact } from '../../src/v2/audit';
 import { alphaEqualSym } from '../../src/matcher';
 import { initLedger, assertedForm } from '../../src/v2/types';
@@ -47,6 +47,59 @@ describe('背景规则 sup_least', () => {
     const sBound = fa('t', 'Real', imp(inA(vr('t', 'Real'), vr('A', 'RSet')), le(vr('t', 'Real'), vr('s', 'Real'))));
     const xBound = fa('t', 'Real', imp(inA(vr('t', 'Real'), vr('A', 'RSet')), le(vr('t', 'Real'), vr('x0', 'Real'))));
     const r = supLeastMatch(le(vr('s', 'Real'), vr('x0', 'Real')), [F('s.p', sBound, 's'), F('U', xBound, undefined)]);
+    expect(r).not.toBeNull();
+    expect(r!.propId).toBe('s.p');
+  });
+});
+
+describe('boundShape 指标形（裁决 #14：数列 sup 输出二分）', () => {
+  // 手推：指标形上界 ∀ℕ n, aₙ≤X（canon 后 ∀n∈ℝ, n∈ℕ ⟹ aₙ≤X）与成员形 ∀t∈ℝ, t∈aₙ ⟹ t≤X 都是
+  // 「X 是数列 aₙ 的上界」。boundShape 对两形都认，集键取序列项 aₙ 这个 Term 本身（成员形 in(t, aₙ)
+  // 的集键也是 aₙ）——s.p 与学生上界命题交叉配对可行（探针 p4d 四种组合全通）。
+  const aₙ = vr('aₙ', 'Seq');
+  const s = vr('s', 'Real');
+  const x0 = vr('x0', 'Real');
+  const idx = (b: Term): Stmt => fa('n', 'Nat', le(aₙ, b));                                              // 指标形 ∀ℕ n, aₙ≤b
+  const star = (b: Term): Stmt => fa('n', 'NatPos', le(aₙ, b));                                          // ℕ* 形（裁决 #11 canon 后同指标形）
+  const mem = (b: Term): Stmt => fa('t', 'Real', imp(inA(vr('t', 'Real'), aₙ), le(vr('t', 'Real'), b)));  // 成员形 ∀t, t∈aₙ ⟹ t≤b
+  const target = le(s, x0);
+  const cases: Array<[string, (b: Term) => Stmt, (b: Term) => Stmt]> = [
+    ['指标 s.p + 指标 U', idx, idx],
+    ['指标 s.p + 成员 U', idx, mem],
+    ['成员 s.p + 指标 U', mem, idx],
+    ['成员 s.p + 成员 U', mem, mem],
+    ['指标 s.p + ℕ* U', idx, star],
+  ];
+  it.each(cases)('%s ⟹ s≤x0 命中 sup_least', (_label, mkS, mkU) => {
+    const r = supLeastMatch(target, [F('s.p', mkS(s), 's'), F('U', mkU(x0), undefined)]);
+    expect(r).not.toBeNull();
+    expect(r!.propId).toBe('s.p');
+    expect(r!.via).toContain('sup_least');
+  });
+  it('对照：le 首参既非量词变量也非 Seq 变量 → 不认（裸原子分支只放行 Seq 通项）', () => {
+    // ∀ℕ t, y≤X（canon 后 t∈ℕ ⟹ y≤X）：首参 y 是普通实变量，不是任何对象的上界形状
+    const yBound = (b: Term): Stmt => fa('t', 'Nat', le(vr('y', 'Real'), b));
+    expect(supLeastMatch(target, [F('s.p', yBound(s), 's'), F('U', yBound(x0))])).toBeNull();
+  });
+  it('对照：implies 前件不是内建数集 ℕ（普通集合 A）→ 不走指标形分支', () => {
+    const odd = (b: Term): Stmt => fa('n', 'Real', imp(inA(vr('n', 'Real'), vr('A', 'RSet')), le(aₙ, b)));
+    expect(supLeastMatch(target, [F('s.p', odd(s), 's'), F('U', odd(x0))])).toBeNull();
+  });
+  it('对照：指标形与成员形不同序列不配对（s.p 关于 aₙ，U 关于 bₙ）', () => {
+    const bSeq = (b: Term): Stmt => fa('n', 'Nat', le(vr('bₙ', 'Seq'), b));
+    expect(supLeastMatch(target, [F('s.p', idx(s), 's'), F('U', bSeq(x0))])).toBeNull();
+  });
+  it('原 ℕ 哨兵分支不变：∀ℕ t, t≤s（owner s）+ ∀ℕ t, t≤x0 → 命中', () => {
+    const nat = (b: Term): Stmt => fa('t', 'Nat', le(vr('t', 'Nat'), b));
+    const r = supLeastMatch(target, [F('s.p', nat(s), 's'), F('U', nat(x0))]);
+    expect(r).not.toBeNull();
+    expect(r!.propId).toBe('s.p');
+  });
+  it('裸原子分支（未经 canon 的直接调用形）：首参 Seq 变量 → 集键 aₙ，与成员形交叉配对', () => {
+    // Nat/NatPos 量词在 supLeastMatch 入口即 canon 成 implies 形，裸形只在校外直接构造时出现；
+    // 用 Real 量词（canon 不动）模拟裸原子分支的输入 ∀v, aₙ≤X
+    const bare = (b: Term): Stmt => fa('n', 'Real', le(aₙ, b));
+    const r = supLeastMatch(target, [F('s.p', bare(s), 's'), F('U', mem(x0))]);
     expect(r).not.toBeNull();
     expect(r!.propId).toBe('s.p');
   });

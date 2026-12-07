@@ -68,7 +68,7 @@ export interface MatchResult { propId: string; via: string }
 /**
  * ℕ 约定归一（spec 2.1 注 2）：ℕ/ℤ 排序的量词与"∈ℕ/∈ℤ 前件蕴含"互为同一命题的两种写法。
  * 集合参数的定理模板用成员形式（t∈{A}），学生声明常用排序形式（∀ℕ t）——归一到成员形式后可比
- * （数列参数的 sup/inf 模板自裁决 #10 起直接用指标形式，双方同形可比）。
+ * （数列参数的 sup/inf 模板——条件自裁决 #10、输出自裁决 #14——直接用指标形式，双方同形可比）。
  * NatPos（ℕ*）与 Nat 同归一（B1，裁决 #11）：引擎语义 ℕ=ℕ*={1,2,…}（语义 pin #1），SMT 层
  * INT_SORTS 早已同等（smt-translate.ts）；同文件 NAT_TRIVIAL/NAT_FAMILY、pretty SORT_ZH 同此约定。
  * 注意：qed.ts 结论组比对不经 canonQuant（用原始 alphaEqualSym）——结论组写 ∃ℕ* 而学生写 ∃ℕ 仍不过，
@@ -204,10 +204,21 @@ export function matchEstablished(target: Stmt, facts: EstablishedFact[], st: Led
   return null;
 }
 
+/** 数列通项 aₙ：按 Term 自带的 sort 字段判 Seq（解析时嵌入；boundShape 是纯函数，不查账本） */
+const isSeqVar = (t: Term): boolean => t.kind === 'var' && t.sort === 'Seq';
+/** 内建数集 ℕ：parse 约定为 var 形（name 'ℕ'、sort RSet；canonQuant 的 ℕ 守卫同款） */
+const isNatSet = (t: Term): boolean => t.kind === 'var' && t.name === 'ℕ';
+
 /**
  * 上界命题形状提取：∀t (t∈A ⟶ t≤X) 或 ∀t∈Nat t≤X → { set, X }；非该形状返回 null。
  * 注：无前件的 ℕ 型分支用哨兵集 `ℕ(${v})` 作集合占位——它不是真实集合项，只用于"两条上界命题
  * 是否同一集合"的比较：比较双方都来自 boundShape，同为 ℕ 哨兵时串一致即视为同集（简报括注）。
+ *
+ * 指标形（裁决 #14）：数列的上界也写作 ∀ℕ n, aₙ≤X——canon 后为 ∀n∈ℝ, n∈ℕ ⟹ aₙ≤X（前件是内建数集
+ * ℕ、结论 le 的首参是 Seq 变量 aₙ；数列参数的 sup 自裁决 #14 起输出此形）。两个分支各扩一条：
+ * implies 分支认「in(v, ℕ) ⟹ le(T:Seq, X)」，裸原子分支认「le(T:Seq, X)」（未经 canon 的直接调用形）。
+ * 集键取序列项 aₙ 这个 Term 本身——与成员形 in(t, aₙ) 的集键同为 aₙ，两形交叉配对可行。
+ * 只认 le（s 是上界 ⟹ s≤X 对 x 取 ≤ 才健全；`<` 不认——s 可能等于上界）。
  */
 function boundShape(s: Stmt): { set: Term; bound: Term } | null {
   if (s.kind !== 'forall') return null;
@@ -216,14 +227,19 @@ function boundShape(s: Stmt): { set: Term; bound: Term } | null {
   if (body.kind === 'atom' && body.pred === 'le' && body.args.length === 2) {
     const [l, r] = body.args;
     if (l!.kind === 'var' && l.name === v) return { set: { kind: 'var', name: `ℕ(${v})`, sort: 'RSet' }, bound: r! };
+    if (isSeqVar(l!)) return { set: l!, bound: r! };   // 指标形裸原子（未 canon）：∀v, aₙ≤X
     return null;
   }
   if (body.kind === 'implies') {
     const ante = body.antecedent;
     if (ante.kind === 'atom' && ante.pred === 'in' && ante.args[0]!.kind === 'var' && ante.args[0]!.name === v) {
       const cons = body.consequent;
-      if (cons.kind === 'atom' && cons.pred === 'le' && cons.args[0]!.kind === 'var' && cons.args[0]!.name === v) {
-        return { set: ante.args[1]!, bound: cons.args[1]! };
+      if (cons.kind === 'atom' && cons.pred === 'le') {
+        if (cons.args[0]!.kind === 'var' && cons.args[0]!.name === v) return { set: ante.args[1]!, bound: cons.args[1]! };
+        // 指标形 canon 后：∀v, v∈ℕ ⟹ aₙ≤X（前件须是内建数集 ℕ，普通集合的前件不走此支）
+        if (cons.args.length === 2 && isNatSet(ante.args[1]!) && isSeqVar(cons.args[0]!)) {
+          return { set: cons.args[0]!, bound: cons.args[1]! };
+        }
       }
     }
   }
@@ -234,6 +250,8 @@ function boundShape(s: Stmt): { set: Term; bound: Term } | null {
  * 背景规则 sup_least（spec §6.0，第三轮裁决 #3 确认）：
  * s 有"A 的上界"性质命题（owner=s）∧ x 有同一 A 的上界性质命题 ⟹ s≤x。
  * 走结构通道而非 CAD——CAD 判不了 ∀t∈A。
+ * 上界命题的形状由 boundShape 识别：成员形（∀t, t∈A ⟹ t≤X）与指标形（∀ℕ n, aₙ≤X，裁决 #14）都认，
+ * 集键相同即视为同集——数列的 s.p（指标形）可与成员形/指标形的学生上界命题交叉配对。
  */
 export function supLeastMatch(target0: Stmt, facts0: EstablishedFact[]): MatchResult | null {
   const target = canonQuant(target0);

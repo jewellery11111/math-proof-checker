@@ -5,7 +5,7 @@ import { applyNotice } from '../../src/v2/notice';
 import { applyTheoremFn, applyJudgedFn } from '../../src/v2/theoremfn';
 import { setColor, activateVar } from '../../src/v2/ledger';
 import { parseDeclStep } from '../../src/v2/statements';
-import { atom, vr, num, fa, ex, ge, le, gt, eqS, andS, imp } from '../../src/statement';
+import { atom, vr, num, fa, ex, ge, le, gt, lt, eqS, andS, imp, bin } from '../../src/statement';
 import { substStmt } from '../../src/matcher';
 import type { Term } from '../../src/types';
 
@@ -142,17 +142,24 @@ describe('applyTheoremFn 四道关卡', () => {
     st = applyDecl(st, 'B', [], ex('M', 'Real', fa('n', 'Nat', le(vr('aₙ', 'Seq'), vr('M', 'Real'))))).state ?? st;
     return st;
   }
-  it('⑫ 数列默认非空：仅 [B 蓝] → 通过且输出蓝（结构满足不计色），s.p/s.r 为指标形式', () => {
+  it('⑫ 数列默认非空：仅 [B 蓝] → 通过且输出蓝（结构满足不计色），s.p/s.r 为指标形式（裁决 #14）', () => {
     let st = seqSupScenario();
     st = setColor(st, 'B', 'blue');
     const r = applyTheoremFn(st, noAuditor, 'sup', ['seq aₙ'], 's', ['B']);
     expect(r.ok).toBe(true);
     expect(r.state!.props['s.p']!.color).toBe('blue');
     expect(r.state!.props['s.r']!.color).toBe('blue');
-    // 裁决 #10 只二分**条件**模板；输出保持成员形式（sup_least 的 boundShape 只认成员形状，
-    // 指标形式输出会断掉"s≤任一上界"的下游判定）
+    // 裁决 #14：输出亦按参数排序二分（推翻 #10「输出不二分」）——数列参数 s.p 为指标形式 ∀ℕ n, aₙ≤s；
+    // sup_least 背景规则的 boundShape 已认指标形（audit.ts），「s≤任一上界」下游不断链
     expect(r.state!.props['s.p']!.formula).toEqual(
-      fa('t', 'Real', imp(atom('in', vr('t', 'Real'), vr('aₙ', 'Seq')), le(vr('t', 'Real'), vr('s', 'Real')))),
+      fa('n', 'Nat', le(vr('aₙ', 'Seq'), vr('s', 'Real'))),
+    );
+    // s.r = ∀ℝ b>0, ∃ℕ n, aₙ>s-b：`∀ℝ b>0` 解析为前件形 implies(b>0, …)，按实际 AST 断言
+    expect(r.state!.props['s.r']!.formula).toEqual(
+      fa('b', 'Real', imp(
+        gt(vr('b', 'Real'), num('0')),
+        ex('n', 'Nat', gt(vr('aₙ', 'Seq'), bin('minus', vr('s', 'Real'), vr('b', 'Real')))),
+      )),
     );
   });
   it('⑬ 数列默认非空不救色：仅 [B 灰] → 通过且输出灰（结构满足不影响含灰支不染色）', () => {
@@ -196,8 +203,8 @@ describe('applyTheoremFn 四道关卡', () => {
     expect(r.ok).toBe(true);
     expect(r.state!.props['s.p']!.color).toBe('blue');
   });
-  it('⑯ inf 数列镜像：[B₂ 蓝（下有界，指标形式）] → 通过且输出蓝（成员形式输出）', () => {
-    // inf 与 sup 同构二分（裁决 #10）——防复制粘贴错向的镜像钉
+  it('⑯ inf 数列镜像：[B₂ 蓝（下有界，指标形式）] → 通过且输出蓝（指标形式输出，裁决 #14）', () => {
+    // inf 与 sup 同构二分（条件：裁决 #10；输出：裁决 #14）——防复制粘贴错向的镜像钉
     let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['inf'] });
     st = applyConstruct(st, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st;
     st = applyDecl(st, 'B2', [], ex('M', 'Real', fa('n', 'Nat', ge(vr('aₙ', 'Seq'), vr('M', 'Real'))))).state ?? st;
@@ -206,7 +213,14 @@ describe('applyTheoremFn 四道关卡', () => {
     expect(r.ok).toBe(true);
     expect(r.state!.props['s.p']!.color).toBe('blue');
     expect(r.state!.props['s.p']!.formula).toEqual(
-      fa('t', 'Real', imp(atom('in', vr('t', 'Real'), vr('aₙ', 'Seq')), ge(vr('t', 'Real'), vr('s', 'Real')))),
+      fa('n', 'Nat', ge(vr('aₙ', 'Seq'), vr('s', 'Real'))),
+    );
+    // s.r = ∀ℝ b>0, ∃ℕ n, aₙ<s+b（镜像：方向 < 与 +）
+    expect(r.state!.props['s.r']!.formula).toEqual(
+      fa('b', 'Real', imp(
+        gt(vr('b', 'Real'), num('0')),
+        ex('n', 'Nat', lt(vr('aₙ', 'Seq'), bin('plus', vr('s', 'Real'), vr('b', 'Real')))),
+      )),
     );
   });
   it('⒘ B1 ℕ* 归一（裁决 #11）：上界写作 ∃ℝ M, ∀ℕ* n, aₙ≤M（蓝）→ 前提关放行，s.p/s.r 蓝', () => {
@@ -219,6 +233,26 @@ describe('applyTheoremFn 四道关卡', () => {
     expect(r.ok).toBe(true);
     expect(r.state!.props['s.p']!.color).toBe('blue');
     expect(r.state!.props['s.r']!.color).toBe('blue');
+  });
+  it('⒚ 裁决 #14 下游①（探针 p8）：数列 sup 的 s.p（指标形）作 mono_bounded 的有界条件 → ok，L.r 蓝', () => {
+    // 修复前 s.p 是成员形式 ∀t, t∈aₙ ⟶ t≤s：mono_bounded 条件① ∃ℝ M, ∀ℕ n, aₙ≤M 要靠规则 7 把见证 s
+    // 代入得 ∀ℕ n, aₙ≤s，成员形代不出（aₙ 被当作集合）——指标形输出在数列场景才有下游
+    let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['sup', 'mono_bounded'] });
+    st = applyConstruct(st, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st;
+    // B = (ℝ *M) ∀ℕ n, aₙ≤M（断言闭包 ∃M, ∀ℕ n, aₙ≤M）→ 蓝
+    st = applyDecl(st, 'B', [{ name: 'M', sort: 'Real', kind: 'new' }], fa('n', 'Nat', le(vr('aₙ', 'Seq'), vr('M', 'Real')))).state ?? st;
+    st = setColor(st, 'B', 'blue');
+    const sup = applyTheoremFn(st, noAuditor, 'sup', ['seq aₙ'], 's', ['B']);
+    expect(sup.ok).toBe(true);
+    if (!sup.ok) return;
+    st = sup.state!;
+    expect(st.props['s.p']!.formula).toEqual(fa('n', 'Nat', le(vr('aₙ', 'Seq'), vr('s', 'Real'))));
+    // MB = ∀ℕ n, aₙ≤aₙ₊₁（递增）→ 蓝；aₙ₊₁ 按 parse 后继下标约定取 aₙ 的排序（非账本变量）
+    st = applyDecl(st, 'MB', [], fa('n', 'Nat', le(vr('aₙ', 'Seq'), vr('aₙ₊₁', 'Seq')))).state ?? st;
+    st = setColor(st, 'MB', 'blue');
+    const r = applyTheoremFn(st, noAuditor, 'mono_bounded', ['aₙ'], 'L', ['s.p', 'MB']);
+    expect(r.ok).toBe(true);
+    expect(r.state!.props['L.r']!.color).toBe('blue');
   });
 });
 

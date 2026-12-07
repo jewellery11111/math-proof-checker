@@ -1,10 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { gt, le, vr } from '../../src/statement';
+import { gt, le, vr, ex, fa } from '../../src/statement';
 import { mkLedger, noAuditor } from './helpers';
 import { tableAuditor, stmtKey, stubAuditor } from '../../src/v2/auditor';
 import { judge } from '../../src/v2/judge';
-import { declareProp } from '../../src/v2/ledger';
+import { declareProp, setColor, envOfState } from '../../src/v2/ledger';
 import { parseFormula } from '../../src/v2/parse';
+import { parseDeclStep } from '../../src/v2/statements';
+import { applyConstruct, applyDecl } from '../../src/v2/decl';
+import { applyTheoremFn } from '../../src/v2/theoremfn';
 import type { LedgerState, PropColor, PropEntry } from '../../src/v2/types';
 import type { Sort } from '../../src/types';
 
@@ -161,5 +164,35 @@ describe('I3 守卫收窄健全性（终审修复波）', () => {
     expect(r.feedback[0]!.code).toBe('E5_NOT_AUDITABLE');
     expect(r.state).toBeNull();
     expect(st.edges.length).toBe(0);
+  });
+});
+
+// 裁决 #14 输出二分（探针 p8 下游③）：数列 sup 的 s.r 改为指标形 ∀ℝ b>0, ∃ℕ n, aₙ>s-b 后，学生最自然的
+// 声明 lem M1 = (ℕ *n) aₙ>s-1 可经结构通道由 s.r 推出（规则 6 全称消去 b:=1，守卫 1>0 数值平凡真）。
+// 修复前 s.r 为成员形式 ∃t, t∈aₙ ∩ t>s-b，与 ∃n, aₙ>s-1 结构不同，结构通道走不到。
+describe('裁决 #14：数列 sup 输出二分，s.r 指标形下游（结构通道）', () => {
+  it('⒛ s.r ⟹ lem M1 = (ℕ *n) aₙ>s-1：judge 结构通道命中，M1 蓝、n 激活', () => {
+    let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['sup'] });
+    st = applyConstruct(st, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st;
+    st = applyDecl(st, 'B', [], ex('M', 'Real', fa('n', 'Nat', le(vr('aₙ', 'Seq'), vr('M', 'Real'))))).state ?? st;
+    st = setColor(st, 'B', 'blue');
+    const sup = applyTheoremFn(st, noAuditor, 'sup', ['seq aₙ'], 's', ['B']);
+    expect(sup.ok).toBe(true);
+    if (!sup.ok) return;
+    st = sup.state!;
+    // typed 形 (ℕ *n)（Ruling P3）：声明组新变量，断言闭包折成 ∃n:Nat, aₙ>s-1——
+    // 走 engine 同款解析路径（parseDeclStep + 账本 env）
+    const d = parseDeclStep('lem M1 = (ℕ *n) aₙ>s-1', envOfState(st));
+    expect(d.ok).toBe(true);
+    if (!d.ok) return;
+    const decl = applyDecl(st, 'M1', d.value.params, d.value.formula);
+    expect(decl.ok).toBe(true);
+    if (!decl.ok) return;
+    st = decl.state!;
+    const r = judge(st, noAuditor, ['s.r'], 'M1');
+    expect(r.ok).toBe(true);
+    expect(r.usedPropIds).toContain('s.r');
+    expect(r.state!.props['M1']!.color).toBe('blue');
+    expect(r.state!.vars['n']!.active).toBe(true);
   });
 });
