@@ -43,6 +43,69 @@ describe('规则 7 存在引入 / 规则 8 存在消去', () => {
   });
 });
 
+describe('规则 7 见证排序守卫（裁决 #16：见证须为实数值项）', () => {
+  // 手推：规则 7 让 ∃v P(v) 由**事实的子项** t 承载（P(t) 结构匹配某事实）。t 必须是实数值项——否则
+  // ∀ℕ n, aₙ≤aₙ₊₁（单调条件）里的 Seq 排序项 aₙ₊₁ 会被当成 ∃ℝ M 的见证：P(aₙ₊₁)=∀n, aₙ≤aₙ₊₁ 正是
+  // MB 自身 → 「只给单调、不给有界」即宣称有界（aₙ=n 是反例）。口径与 boundShape 的 isRealValuedBound
+  //（审查修复 Ruling P5）同：var 排序 ∈ VALUE_SORTS、num 通过、abs/binop/pow 递归、const/apply/rangeOf/
+  // interval/setComp 拒；差别只在 isRealValuedBound 另拒量词变量 v——规则 7 的 v 是 **target** 的绑定变量，
+  // 事实里的同名变量是该事实的自由变量（一个具体的数），作见证健全，故不加该检查（见末条用例）。
+  const aₙ = vr('aₙ', 'Seq');
+  const succ = vr('aₙ₊₁', 'Seq');
+  const M = vr('M', 'Real');
+  const x0 = vr('x0', 'Real');
+  const s = vr('s', 'Real');
+  const stWith = (): ReturnType<typeof mkLedger> => {
+    let st = mkLedger();
+    for (const v of [['aₙ', 'Seq'], ['x0', 'Real'], ['s', 'Real'], ['M', 'Real']] as Array<[string, Sort]>) {
+      st = declareVar(st, { name: v[0], sort: v[1], active: true, props: [] });
+    }
+    return st;
+  };
+  const bounded = (rel: typeof le | typeof lt, b: Term): Stmt => ex('M', 'Real', fa('n', 'Nat', rel(aₙ, b)));   // ∃ℝ M, ∀ℕ n, aₙ≤b（/<）
+  const mono = (rel: typeof le | typeof lt): Stmt => fa('n', 'Nat', rel(aₙ, succ));                               // ∀ℕ n, aₙ≤aₙ₊₁（/<）
+  it('守卫：见证是 Seq 排序项 aₙ₊₁ → null——∀ℕ n, aₙ≤aₙ₊₁（≤ 与 < 两形）不承载 ∃ℝ M, ∀ℕ n, aₙ≤M（修复前命中）', () => {
+    expect(matchEstablished(bounded(le, M), [F('MB', mono(le))], stWith())).toBeNull();
+    expect(matchEstablished(bounded(lt, M), [F('MB2', mono(lt))], stWith())).toBeNull();
+    // Seq 变量本体作见证同样拒：∀ℕ n, aₙ≤aₙ（P(aₙ) 也是事实自身）
+    expect(matchEstablished(bounded(le, M), [F('MS', fa('n', 'Nat', le(aₙ, aₙ)))], stWith())).toBeNull();
+  });
+  it('守卫：见证是非实数值项（rangeOf / apply / const）→ null——同口径一并拒', () => {
+    expect(matchEstablished(bounded(le, M), [F('R', fa('n', 'Nat', le(aₙ, { kind: 'rangeOf', seq: aₙ })))], stWith())).toBeNull();
+    expect(matchEstablished(bounded(le, M), [F('AP', fa('n', 'Nat', le(aₙ, { kind: 'apply', f: { kind: 'const', name: 'f', sort: 'RSet' }, arg: x0 })))], stWith())).toBeNull();
+    expect(matchEstablished(bounded(le, M), [F('C', fa('n', 'Nat', le(aₙ, { kind: 'const', name: 'c', sort: 'RSet' })))], stWith())).toBeNull();
+  });
+  it('保留：见证 x0（Real 账本变量）→ 命中 via 存在引入（M:=x0）；复合实数值项 x0+1 同样命中（递归）', () => {
+    const r = matchEstablished(bounded(le, M), [F('U', fa('n', 'Nat', le(aₙ, x0)))], stWith());
+    expect(r).not.toBeNull();
+    expect(r!.propId).toBe('U');
+    expect(r!.via).toContain('存在引入（M:=x0）');
+    const r2 = matchEstablished(bounded(le, M), [F('U2', fa('n', 'Nat', le(aₙ, bin('plus', x0, num('1')))))], stWith());
+    expect(r2).not.toBeNull();
+    expect(r2!.via).toContain('存在引入');
+  });
+  it('保留：∃t:Real, t∈A ← 1∈A（Nat 见证 num 对 Real 目标；走查例 1 / cad-integration 的 N1 即此）', () => {
+    const target = ex('t', 'Real', inA(vr('t', 'Real'), vr('A', 'RSet')));
+    const r = matchEstablished(target, [F('N1', inA(num('1'), vr('A', 'RSet')))], stWith());
+    expect(r).not.toBeNull();
+    expect(r!.via).toContain('存在引入（t:=1）');
+  });
+  it('保留：sup 后 s.p = ∀ℕ n, aₙ≤s（指标形）承载 mono_bounded 的有界条件——见证 s（Real）命中（⒚ 场景）', () => {
+    const r = matchEstablished(bounded(le, M), [F('s.p', fa('n', 'Nat', le(aₙ, s)), 's')], stWith());
+    expect(r).not.toBeNull();
+    expect(r!.propId).toBe('s.p');
+    expect(r!.via).toContain('存在引入（M:=s）');
+  });
+  it('不加 name≠v 检查：事实里的自由变量与目标量词变量同名（M:Real 账本变量）→ 仍命中——它是具体的数，∃-引入健全', () => {
+    // isRealValuedBound 的 `name !== v` 针对的是 boundShape 所在语句**自己的**量词变量（哑变量）；
+    // 规则 7 的 v 是 target 的绑定变量，事实 ∀n, aₙ≤M 的 M 是该事实的自由变量（账本 Real），
+    // 由它得 ∃M′ ∀n, aₙ≤M′ 健全——套用 name≠v 会误拒此合法用法
+    const r = matchEstablished(bounded(le, M), [F('UB', fa('n', 'Nat', le(aₙ, M)))], stWith());
+    expect(r).not.toBeNull();
+    expect(r!.via).toContain('存在引入（M:=M）');
+  });
+});
+
 describe('背景规则 sup_least', () => {
   it('s 是上确界性质 + x 是同集上界 ⟹ s≤x', () => {
     const sBound = fa('t', 'Real', imp(inA(vr('t', 'Real'), vr('A', 'RSet')), le(vr('t', 'Real'), vr('s', 'Real'))));

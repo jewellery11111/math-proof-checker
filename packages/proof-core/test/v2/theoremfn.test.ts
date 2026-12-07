@@ -402,9 +402,9 @@ describe('applyTheoremFn 四道关卡', () => {
   });
   it('㉝ 对照：成员形双形只挂 sup/inf——mono_bounded 的有上界条件写成成员形式仍 E2 第 1 条', () => {
     // 池里只放成员形式上界：条件①（指标形 ∃M, ∀n, aₙ≤M）对它是结构失配——事实是 ∃（规则 6 要 ∀），
-    // 规则 7 的见证代入也配不出成员形式。不放单调条件 MB 进池：规则 7 会以 M:=aₙ₊₁ 让 MB 单独
-    // 「承载」条件①（`∀n, aₙ≤aₙ₊₁` 并不蕴含一致上界——matchEstablished 规则 7 见证取 Seq 排序项的
-    // 既有健全性洞，先于裁决 #15 存在，本处约束禁改 audit 规则，另案裁决）
+    // 规则 7 的见证代入也配不出成员形式。不放单调条件 MB 进池：本用例写于裁决 #16 之前，当时规则 7 会以
+    // M:=aₙ₊₁ 让 MB 单独「承载」条件①（`∀n, aₙ≤aₙ₊₁` 并不蕴含一致上界——见证取 Seq 排序项的健全性洞，
+    // 先于裁决 #15 存在）；#16 起规则 7 见证须为实数值项，该路已闭（㉟ 钉），本用例保持只测成员形式失配
     let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['mono_bounded'] });
     st = applyConstruct(st, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st;
     st = applyDecl(st, 'UBM', [], ex('M', 'Real', fa('t', 'Real', imp(atom('in', vr('t', 'Real'), aₙ), le(vr('t', 'Real'), M))))).state ?? st;
@@ -435,6 +435,38 @@ describe('applyTheoremFn 四道关卡', () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.state!.props['c.r']!.color).toBe('blue');   // 条件①蓝承载 > ②③黄
+  });
+
+  // ── 裁决 #16：规则 7 见证须为实数值项（审查者在 HEAD d81d996 探针复现的健全性洞）──
+  // 修复前：seq aₙ + 仅一条单调条件 MB（∀ℕ n, aₙ≤aₙ₊₁，蓝）→ mono_bounded **ok 且 L.r 染蓝**，
+  // via「存在引入（M:=aₙ₊₁）」——matchEstablished 规则 7 取 Seq 排序项 aₙ₊₁ 作 ∃ℝ M 的见证
+  //（P(aₙ₊₁)=∀n, aₙ≤aₙ₊₁ 正是 MB 自身）；「只给单调、不给有界」即宣称收敛，aₙ=n 是反例。
+  // 本分支的严格化变体（裁决 #15）对 < 形多开一条同款可达路径。函数级钉见 audit.test「规则 7 见证排序守卫」。
+  /** seq aₙ + 仅一条单调条件 MB（≤ 或严格 <）→ 蓝；不给任何有界命题 */
+  function monoOnlyScenario(fns: string[], strictMono = false) {
+    let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: fns });
+    st = applyConstruct(st, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st;
+    st = applyDecl(st, 'MB', [], fa('n', 'Nat', (strictMono ? lt : le)(aₙ, aNext))).state ?? st;
+    st = setColor(st, 'MB', 'blue');
+    return st;
+  }
+  it('㉟ 裁决 #16：仅给单调条件 MB（aₙ≤aₙ₊₁，蓝）不给有界 → mono_bounded E2 第 1 条（修复前 ok/蓝：aₙ₊₁ 作 ∃ℝ M 见证）', () => {
+    const r = applyTheoremFn(monoOnlyScenario(['mono_bounded']), noAuditor, 'mono_bounded', ['aₙ'], 'L', ['MB']);
+    expect(r.ok).toBe(false);
+    expect(r.feedback[0]!.code).toBe('E2_PRECONDITION_MISSING');
+    expect(r.feedback[0]!.message).toContain('第 1 条');
+  });
+  it('㊱ 裁决 #16 严格形：仅给 aₙ<aₙ₊₁（蓝）→ 同样 E2 第 1 条（严格化变体多开的可达路径一并关闭）', () => {
+    const r = applyTheoremFn(monoOnlyScenario(['mono_bounded'], true), noAuditor, 'mono_bounded', ['aₙ'], 'L', ['MB']);
+    expect(r.ok).toBe(false);
+    expect(r.feedback[0]!.code).toBe('E2_PRECONDITION_MISSING');
+    expect(r.feedback[0]!.message).toContain('第 1 条');
+  });
+  it('㊲ 裁决 #16：仅给 MB → sup(seq aₙ) E2 第 1 条（有上界条件不得由单调条件顶替；数列默认非空只救第 2 条）', () => {
+    const r = applyTheoremFn(monoOnlyScenario(['sup']), noAuditor, 'sup', ['seq aₙ'], 's', ['MB']);
+    expect(r.ok).toBe(false);
+    expect(r.feedback[0]!.code).toBe('E2_PRECONDITION_MISSING');
+    expect(r.feedback[0]!.message).toContain('第 1 条');
   });
 });
 

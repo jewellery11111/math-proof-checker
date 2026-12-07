@@ -181,11 +181,19 @@ export function matchEstablished(target: Stmt, facts: EstablishedFact[], st: Led
   // 见证候选取自**事实**的全部子项（简报原稿误用 target 子项）——spec §6.0 规则 7：
   // "上下文已有具体项 t（现有变量或表达式）使 P(t) 可结构匹配"，例子只能来自上下文事实
   // （如 ∃t,t∈ℕ 由事实 1∈ℕ 消解，见证 1 不在 target 的子项里）。
+  // 裁决 #16：见证须为**实数值项**（isRealValuedWitness，与 boundShape 的 isRealValuedBound 同口径：
+  // 值排序 / num / abs·binop·pow 递归，拒 const·apply·rangeOf·interval·setComp）。此前不查排序，
+  // ∀ℕ n, aₙ≤aₙ₊₁（单调条件）的 Seq 排序项 aₙ₊₁ 会顶替 ∃ℝ M 的见证——P(aₙ₊₁) 正是该事实自身，
+  // 「只给单调、不给有界」即 mono_bounded/sup(seq) 过前提关且染蓝（aₙ=n 是反例）。
+  // 不加 isRealValuedBound 的「≠ 量词变量 v」检查：那里的 v 是 boundShape 所在语句自己的哑变量；
+  // 这里的 v 是 target 的绑定变量，事实里的同名变量是该事实的自由变量（一个具体的数），作见证健全。
+  // 保留：num 见证（1∈A 对 ∃t:Real，Nat 的 1 对 Real 目标）、Real 变量见证（sup 输出 s.p=∀ℕ n, aₙ≤s 的 s）。
   if (target.kind === 'exists') {
     const v = target.var;
     const wits: Term[] = [];
     for (const f of facts) wits.push(...subStmtTerms(f.stmt));
-    for (const t of wits) {
+    const realWits = wits.filter(isRealValuedWitness);
+    for (const t of realWits) {
       const inst = substStmt(target.body, { [v]: t });
       for (const f of facts) {
         if (alphaEqualSym(inst, f.stmt)) return { propId: f.propId, via: `存在引入（${v}:=${termKey(t)}）` };
@@ -210,23 +218,45 @@ const isSeqVar = (t: Term): boolean => t.kind === 'var' && t.sort === 'Seq';
 const isNatSet = (t: Term): boolean => t.kind === 'var' && t.name === 'ℕ' && t.sort === 'RSet';
 
 /**
- * 值排序（与 smt-translate 的 VALUE_SORTS 同口径；本地另立，不跨模块 import）：可作实数值出现的不等式端点。
+ * 值排序（与 smt-translate 的 VALUE_SORTS 同口径；本地另立，不跨模块 import）：可作实数值出现的项的变量排序。
  * 审查修复（Ruling P5）：指标形两支的 bound X 须为**实数值项**——否则 ∀ℕ n, aₙ≤aₙ₊₁（单调递增条件，
  * mono_bounded 流程里与 s.p 并存）会被当成「aₙ 以 aₙ₊₁ 为上界」，s≤aₙ₊₁ 假阳性。判据两条：
  * ① X 不含**量词变量 v**（∀ℕ n, aₙ≤n 的 bound 是哑变量 n）；② 递归遍历，每个 var 的 sort ∈ VALUE_SORTS
  *（aₙ₊₁ 的下标含 n 但引擎视为不透明名，「v 出现」抓不到，须靠排序判）。复合项递归；
- * const/apply/rangeOf/interval/setComp 非实数值项 → 拒（与 isRealValuedTerm 同口径）。
+ * const/apply/rangeOf/interval/setComp 非实数值项 → 拒（与 smt-translate 的 isRealValuedTerm 同口径）。
  */
 const VALUE_SORTS: ReadonlySet<Sort> = new Set(['Real', 'RealPos', 'Rat', 'RatPos', 'Int', 'Nat', 'NatPos']);
-function isRealValuedBound(x: Term, v: string): boolean {
+
+/**
+ * 实数值项判定（单一递归，两处共用，裁决 #16 起；与 smt-translate 的同名函数同口径，同样不跨模块 import，
+ * 差别是这里 var 的排序取 Term 自带 sort 字段——boundShape 是纯函数，不查账本）：
+ * num 通过；var 交 varOk 判定；abs/binop/pow（含指数）递归；const/apply/rangeOf/interval/setComp 非实数值项 → 拒。
+ * 两个调用方只差 varOk：
+ * - isRealValuedBound（boundShape 的 bound 守卫，Ruling P5）：另拒量词变量 v 本身；
+ * - isRealValuedWitness（matchEstablished 规则 7 的见证守卫，裁决 #16）：只查排序。
+ */
+function isRealValuedTerm(x: Term, varOk: (y: Extract<Term, { kind: 'var' }>) => boolean): boolean {
   switch (x.kind) {
     case 'num': return true;
-    case 'var': return x.name !== v && VALUE_SORTS.has(x.sort);
-    case 'abs': return isRealValuedBound(x.inner, v);
-    case 'binop': return isRealValuedBound(x.left, v) && isRealValuedBound(x.right, v);
-    case 'pow': return isRealValuedBound(x.base, v) && isRealValuedBound(x.exp, v);
+    case 'var': return varOk(x);
+    case 'abs': return isRealValuedTerm(x.inner, varOk);
+    case 'binop': return isRealValuedTerm(x.left, varOk) && isRealValuedTerm(x.right, varOk);
+    case 'pow': return isRealValuedTerm(x.base, varOk) && isRealValuedTerm(x.exp, varOk);
     default: return false;   // const / rangeOf / interval / apply / setComp：非实数值项
   }
+}
+
+/** boundShape 用：另拒量词变量 v（∀ℕ n, aₙ≤n 的 bound 是哑变量 n，不是上界）——行为与提炼前逐字相同 */
+function isRealValuedBound(x: Term, v: string): boolean {
+  return isRealValuedTerm(x, (y) => y.name !== v && VALUE_SORTS.has(y.sort));
+}
+
+/**
+ * 规则 7 见证用：见证 t 须为实数值项（裁决 #16）。不加 isRealValuedBound 的「≠ 量词变量」检查——
+ * 规则 7 的 v 是 **target** 的绑定变量，事实里的同名变量是该事实的自由变量（一个具体的数），作见证健全。
+ */
+function isRealValuedWitness(t: Term): boolean {
+  return isRealValuedTerm(t, (y) => VALUE_SORTS.has(y.sort));
 }
 
 /**
