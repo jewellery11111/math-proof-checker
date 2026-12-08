@@ -4,7 +4,7 @@ import { applyDecl, applyConstruct } from '../../src/v2/decl';
 import { applyNotice } from '../../src/v2/notice';
 import { applyTheoremFn, applyJudgedFn } from '../../src/v2/theoremfn';
 import { THEOREM_FNS, tpl, type TheoremFnDef } from '../../src/v2/theorems';
-import { setColor, activateVar } from '../../src/v2/ledger';
+import { setColor, activateVar, envOfState } from '../../src/v2/ledger';
 import { parseDeclStep } from '../../src/v2/statements';
 import { atom, vr, num, fa, ex, ge, le, gt, lt, eqS, andS, imp, bin } from '../../src/statement';
 import { substStmt } from '../../src/matcher';
@@ -497,6 +497,63 @@ describe('applyTheoremFn 四道关卡', () => {
     expect(r.ok).toBe(false);
     expect(r.feedback[0]!.code).toBe('E2_PRECONDITION_MISSING');
     expect(r.feedback[0]!.message).toContain('第 1 条');
+  });
+
+  // ── 裁决 #18：规则 7 事实侧绑定器捕获（审查者在 HEAD 846954a 真文本 e2e 复现；#17 ② 的对偶）──
+  // #17 的两道守卫只看 target 一侧。alphaEqualSym(inst, f.stmt) 把 inst 的绑定器（继承自 target.body 的 ∀t）
+  // 映射到**被匹配事实**的绑定器（∀x）上，此后见证里名为 x 的**自由**变量按名与事实的**绑定** x 比对 → 命中。
+  // 修复前：set A + 前提 [E2 = x∈A, U = ∀ℝ x, x∈A ⟶ x≤x, E = ∃ℝ t, t∈A] 全蓝 → sup(set A) **ok 且 s.p 蓝**——
+  // 条件① ∃M, ∀t, t∈A ⟶ t≤M 由 via「存在引入（M:=x）」承载（inst = ∀t, t∈A ⟹ t≤x 被当成恒真式 U 自身）。
+  // 反模型 A=ℕ、x=1：三条前提皆真，A 无上界。守卫：见证自由变量 ∩ 被匹配事实的绑定变量 ≠ ∅ → 跳过该配对。
+  // 函数级钉见 audit.test「规则 7 见证自由性」洞 C。
+  // 可达性低——学生须在 x 入账本**之前**写下恒真式 U：parse 拒绝与账本变量撞名的量词绑定器（先构造 `ℝ x`
+  // 再写 `∀ℝ x, …` 报「量词变量「x」与已有变量重名」）。故全部走学生文本，声明顺序固定为：
+  //   set A → lem U = ∀ℝ x, x∈A ⟶ x≤x（x 尚不在账本）→ ℝ x → lem E2 = x∈A（x 是账本变量，自由出现）→ lem E = ∃ℝ t, t∈A
+  // E2 的写法：裸写 `x∈A` 要求 x 已在账本（parse 对未知名报「未知变量」）。**不能**写 `(ℝ x) x∈A`——形参在断言
+  // 闭包里折成 ∀x（assertedForm），x 成了绑定变量、不再是见证，修复前亦不命中（无法先红）；`(ℝ *x) x∈A`
+  //（ref，x 已在账本）与裸写同义。下方夹具按给定顺序用 parseDeclStep(text, envOfState(st)) 逐步构造。
+  /** set A + 学生文本步骤序列：`ℝ x` 走构造语句，其余 `lem 名 = 公式` 走声明语句并染蓝 */
+  function setAScenario(steps: string[]) {
+    let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['sup'] });
+    st = applyConstruct(st, { name: 'A', sort: 'RSet', kind: 'new' }).state ?? st;
+    for (const step of steps) {
+      if (step === 'ℝ x') {
+        st = applyConstruct(st, { name: 'x', sort: 'Real', kind: 'new' }).state ?? st;
+        continue;
+      }
+      const d = parseDeclStep(step, envOfState(st));
+      expect(d.ok, `${step}: ${d.ok ? '' : d.reason}`).toBe(true);
+      if (!d.ok) continue;
+      const r = applyDecl(st, d.value.name, d.value.params, d.value.formula);
+      expect(r.ok, `${step}: ${JSON.stringify(r.feedback)}`).toBe(true);
+      if (r.ok) st = setColor(r.state!, d.value.name, 'blue');
+    }
+    return st;
+  }
+  it('㊵ 裁决 #18：事实侧捕获——[E2 = x∈A, U = ∀ℝ x, x∈A ⟶ x≤x, E = ∃ℝ t, t∈A] 全蓝 → sup(set A) E2 第 1 条（修复前 ok/s.p 蓝：M:=x 被当成 U 自身）', () => {
+    // 恒真式 U 须写在 x 入账本之前（否则 parse 报「量词变量「x」与已有变量重名」）——可达性低的由来
+    const st = setAScenario(['lem U = ∀ℝ x, x∈A ⟶ x≤x', 'ℝ x', 'lem E2 = x∈A', 'lem E = ∃ℝ t, t∈A']);
+    const r = applyTheoremFn(st, noAuditor, 'sup', ['set A'], 's', ['E2', 'U', 'E']);
+    expect(r.ok).toBe(false);
+    expect(r.feedback[0]!.code).toBe('E2_PRECONDITION_MISSING');
+    expect(r.feedback[0]!.message).toContain('第 1 条');
+    // 前提顺序对调（U 在前）同样 E2；对照：去掉 E2（池内无自由 x 作见证）修复前后皆 E2 第 1 条
+    const r2 = applyTheoremFn(st, noAuditor, 'sup', ['set A'], 's', ['U', 'E2', 'E']);
+    expect(r2.ok).toBe(false);
+    expect(r2.feedback[0]!.message).toContain('第 1 条');
+    const r3 = applyTheoremFn(st, noAuditor, 'sup', ['set A'], 's', ['U', 'E']);
+    expect(r3.ok).toBe(false);
+    expect(r3.feedback[0]!.message).toContain('第 1 条');
+  });
+  it('㊶ 裁决 #18 对照保留：U′ = ∀ℝ y, y∈A ⟶ y≤x（x 自由，真正的上界命题）+ E2 = x∈A → sup(set A) ok，s.p/s.r 蓝（见证 x 不与 U′ 的绑定变量 y 撞名）', () => {
+    // U′ 绑定的是 y、提到自由的 x，与账本 x 不撞名——可按学生的自然顺序写（先 ℝ x 再声明上界）
+    const st = setAScenario(['ℝ x', 'lem U2 = ∀ℝ y, y∈A ⟶ y≤x', 'lem E2 = x∈A', 'lem E = ∃ℝ t, t∈A']);
+    const r = applyTheoremFn(st, noAuditor, 'sup', ['set A'], 's', ['E2', 'U2', 'E']);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.state!.props['s.p']!.color).toBe('blue');
+    expect(r.state!.props['s.r']!.color).toBe('blue');
+    expect(r.state!.vars['s']!.active).toBe(true);
   });
 });
 

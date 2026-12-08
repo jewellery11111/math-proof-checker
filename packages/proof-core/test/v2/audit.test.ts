@@ -191,6 +191,44 @@ describe('规则 7 见证自由性（裁决 #17：见证须为被匹配事实的
     expect(r).not.toBeNull();
     expect(r!.via).toContain('全称消去');
   });
+
+  // ── 裁决 #18：事实侧绑定器捕获（#17 ② 的对偶；审查者在 HEAD 846954a 函数级 + 真文本 e2e 复现）──
+  // 手推：#17 的两道守卫都只看 **target 一侧**（① 见证自由于来源事实、② 不与 target.body 内层绑定变量撞名）。
+  // 但 alphaEqualSym(inst, f.stmt) 把 inst 的绑定器（继承自 target.body，如 ∀t）映射到**被匹配事实**的
+  // 绑定器（∀x）上，此后见证里名为 x 的**自由**变量按名与事实的**绑定** x 比对（matcher alphaTerm：
+  // (m[a.name] ?? a.name) === b.name——m 只有 t↦x 一个键，自由 x 恒比原名）→ 命中。
+  // E2 = x∈A（x 自由，Real 账本变量）+ U = ∀x, x∈A ⟹ x≤x（恒真式）→ 目标 ∃M, ∀t, t∈A ⟹ t≤M 命中
+  // {U, 存在引入（M:=x）}：inst = ∀t, t∈A ⟹ t≤x 被当成 U 自身。反模型 A=ℕ、x=1：E2、U 皆真，A 无界。
+  // α 改名关不住（aₙ 等下标不透明名）；守卫取严格保守：内层 facts 比较循环对每个 (t, f) 配对查
+  // freeTermVars(t) ∩ binderNames(f.stmt) ≠ ∅ → 跳过、不比较。真文本 e2e 见 theoremfn.test ㊵。
+  const A = vr('A', 'RSet');
+  const x = vr('x', 'Real');
+  const setUpper = ex('M', 'Real', fa('t', 'Real', imp(inA(vr('t', 'Real'), A), le(vr('t', 'Real'), M))));   // ∃M, ∀t, t∈A ⟹ t≤M（sup 集合参数条件①）
+  const tautologyX = fa('x', 'Real', imp(inA(vr('x', 'Real'), A), le(vr('x', 'Real'), vr('x', 'Real'))));   // U = ∀x, x∈A ⟹ x≤x
+  it('洞 C（裁决 #18）事实侧捕获：E2 = x∈A（x 自由）+ U = ∀x, x∈A ⟹ x≤x → ∃M, ∀t, t∈A ⟹ t≤M 为 null（修复前命中 {U, 存在引入（M:=x）}）', () => {
+    expect(matchEstablished(setUpper, [F('E2', inA(x, A)), F('U', tautologyX)], stWith())).toBeNull();
+    // 事实顺序对调同样 null——守卫按 (t, f) 配对查，与池内顺序无关
+    expect(matchEstablished(setUpper, [F('U', tautologyX), F('E2', inA(x, A))], stWith())).toBeNull();
+    // 见证源不必是 x∈A 那条：任意事实里的自由 x（这里 F = aₙ≤x）都会按名撞上 U 的绑定 x
+    expect(matchEstablished(setUpper, [F('F', le(aₙ, x)), F('U', tautologyX)], stWith())).toBeNull();
+    // 对照（修复前后皆 null）：无任何含自由 x 的事实——U 自己的子项全被 x 绑定（#17 ①），池内无见证
+    expect(matchEstablished(setUpper, [F('U', tautologyX)], stWith())).toBeNull();
+  });
+  it('洞 C 复合见证：E2 = x+1∈A + U = ∀x, x∈A ⟹ x≤x+1 → null（修复前命中 {U, 存在引入（M:=(x+1))}）', () => {
+    const plus1 = (u: Term): Term => bin('plus', u, num('1'));
+    const U = fa('x', 'Real', imp(inA(vr('x', 'Real'), A), le(vr('x', 'Real'), plus1(vr('x', 'Real')))));
+    expect(matchEstablished(setUpper, [F('E2', inA(plus1(x), A)), F('U', U)], stWith())).toBeNull();
+  });
+  it('洞 C 守卫不误拒：被匹配事实的绑定变量与见证**不同名**——E2 = x∈A + U′ = ∀y, y∈A ⟹ y≤x（x 自由，真正的上界命题）→ 命中 {U′, 存在引入（M:=x）}', () => {
+    // x 是 A 的上界（U′ 里 x 自由）——这正是规则 7 该放行的用法；U′ 绑定的是 y，与见证 x 无涉
+    const U2 = fa('y', 'Real', imp(inA(vr('y', 'Real'), A), le(vr('y', 'Real'), x)));
+    const r = matchEstablished(setUpper, [F('E2', inA(x, A)), F('U2', U2)], stWith());
+    expect(r).not.toBeNull();
+    expect(r!.propId).toBe('U2');
+    expect(r!.via).toContain('存在引入（M:=x）');
+    // 上面「保留 ①②③」三条（s.p 见证 s、∀n, aₙ≤M 见证 M、1∈A 的 num 见证）同理不受 #18 触及：
+    // 被匹配事实绑定的分别是 n / n / t，与见证 s / M / 无自由变量 都不同名
+  });
 });
 
 describe('背景规则 sup_least', () => {
@@ -206,8 +244,9 @@ describe('背景规则 sup_least', () => {
   // s≤t+1 假阳性。sup_least 的语义要求 X 是实数上界（spec §6.0：M 是 A 上界 ⟹ s≤M），X 含量词变量 v
   // 时 boundShape 所在语句对 v 逐个实例化、根本不是「同一集合以 X 为上界」。两支挂 isRealValuedBound(X, v)
   //（T3 已有的守卫：不含 v、递归 var 的 sort ∈ VALUE_SORTS、拒 const/apply/rangeOf/interval/setComp）。
-  // 注：supLeastMatch 入口 canonQuant 把 ∀ℕ t 改写成 in(t,ℕ) ⟹ …，裸原子 ℕ 哨兵支在此入口不可达——
-  // 守卫一并挂上是为与指标形两支同口径（直接调用 boundShape 的路径将来若有，同样受护）。
+  // 注：supLeastMatch 入口 canonQuant 把 ∀**ℕ** t 改写成 in(t,ℕ) ⟹ …，Nat 量词的裸原子 ℕ 哨兵支在此入口
+  // 不可达（canon 后走成员支、集键 ℕ）；但 **Real 量词不归一**——学生文本 `∀ℝ t, t≤X` 即裸原子形
+  // forall t:Real, le(t, X)，哨兵支在引擎内可达（下方「哨兵支直测」用例），守卫与指标形两支同口径。
   const sV = vr('s', 'Real');
   const tFree = vr('t', 'Real');
   const A = vr('A', 'RSet');
@@ -224,6 +263,17 @@ describe('背景规则 sup_least', () => {
     const spNat = fa('t', 'Nat', le(vr('t', 'Nat'), sV));
     const tautology = fa('t', 'Nat', le(vr('t', 'Nat'), plus1(vr('t', 'Nat'))));
     expect(supLeastMatch(le(sV, plus1(tFree)), [F('s.p', spNat, 's'), F('U', tautology)])).toBeNull();
+  });
+  it('裁决 #17 B ℕ 哨兵支直测（Real 量词不归一，裸原子形 ∀ℝ t, t≤X 可达）：s.p = ∀ℝ t, t≤s + ∀ℝ t, t≤t+1 → s≤t+1 null（去守卫即命中）；对照 ∀ℝ t, t≤y → 命中', () => {
+    // 上一条经 canon 走成员支；本条不经 canon 改写直达 boundShape 的裸原子 ℕ 哨兵支（首参是量词变量 v）——
+    // 守卫 isRealValuedBound(X, v) 对该支的直接覆盖：X = t+1 含 v → 不是上界命题
+    const spSentinel = fa('t', 'Real', le(tFree, sV));                 // 集键 ℕ(t)（哨兵占位）
+    const tautology = fa('t', 'Real', le(tFree, plus1(tFree)));
+    expect(supLeastMatch(le(sV, plus1(tFree)), [F('s.p', spSentinel, 's'), F('U', tautology)])).toBeNull();
+    const yBound = fa('t', 'Real', le(tFree, vr('y', 'Real')));
+    const r = supLeastMatch(le(sV, vr('y', 'Real')), [F('s.p', spSentinel, 's'), F('U2', yBound)]);
+    expect(r).not.toBeNull();
+    expect(r!.propId).toBe('s.p');
   });
   it('裁决 #17 B 保留：∀t, t∈A ⟹ t≤y（y 自由 Real 账本变量）仍是合法上界命题 → s≤y 命中；复合实值 t 的上界 y+1 同', () => {
     const y = vr('y', 'Real');

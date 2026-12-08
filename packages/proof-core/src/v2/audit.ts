@@ -103,10 +103,13 @@ function freeSubTermsOf(t: Term, bound: ReadonlySet<string>, acc: Term[]): void 
 }
 
 /**
- * 语句内全部绑定变量名（裁决 #17 同名检查用）：forall/exists 的量词变量（递归）+ 项内 setComp 的 v。
+ * 语句内全部绑定变量名（裁决 #17 同名检查、#18 事实侧检查共用）：forall/exists 的量词变量（递归）+ 项内 setComp 的 v。
  * 见证项的自由变量若与此集同名，代入 target.body 时会被内层绑定器捕获（subst 对量词体只查 map 键遮蔽、
  * 不改名；aₙ 等下标不透明名更无法靠改名规避）——这是「见证须自由于来源事实」之外的第二道保险：
  * n 在另一事实 F2 中自由（如规则 8 激活的 ℕ 见证变量）仍会被 target 的 ∀n 捕获。
+ * 规则 7 对两侧各查一次：target.body 的集（#17，见证代入前的过滤）与**每个被匹配事实**的集（#18，
+ * 比较循环内按配对查——alphaEqualSym 把 inst 的绑定器映射到事实的绑定器上，见证里的自由 x 会按名
+ * 撞上事实的绑定 x）。
  */
 function binderNames(s: Stmt, acc: Set<string>): void {
   switch (s.kind) {
@@ -265,16 +268,36 @@ export function matchEstablished(target: Stmt, facts: EstablishedFact[], st: Led
   // 这里要求的是见证自由于**来源事实**（①②），与是否和 target 的 v 同名无关。
   // 保留：num 见证（1∈A 对 ∃t:Real，Nat 的 1 对 Real 目标）、Real 变量见证（sup 输出 s.p=∀ℕ n, aₙ≤s 的 s）、
   // 事实里自由的账本变量 M（∀n, aₙ≤M 对 ∃M′, ∀n, aₙ≤M′，恒等代入）。
+  // 裁决 #18（同根第三洞——**事实侧**绑定器捕获，#17 ② 的对偶）：上面两道守卫都只看 target 一侧；但
+  // alphaEqualSym(inst, f.stmt) 把 inst 的绑定器（继承自 target.body，如 ∀t）映射到**被匹配事实**的绑定器
+  //（如 ∀x）上，此后见证里名为 x 的**自由**变量按名与事实的**绑定** x 比对（matcher alphaTerm：
+  // (m[a.name] ?? a.name) === b.name，m 无 'x' 键 → 恒比原名）→ 命中：E2 = x∈A（x 自由）+ U = ∀x, x∈A ⟹ x≤x
+  // 两条恒真式 → ∃M, ∀t, t∈A ⟹ t≤M 命中 {U, 存在引入（M:=x）}（inst = ∀t, t∈A ⟹ t≤x 被当成 U 自身）；
+  // 反模型 A=ℕ、x=1：两事实皆真而 A 无界。α 改名关不住（aₙ 等下标不透明名）。
+  // 守卫：内层比较循环对每个 (t, f) 配对查 freeTermVars(t) ∩ binderNames(f.stmt) ≠ ∅ → 跳过、不比较
+  //（各事实的绑定器集按 facts 下标预计算一次，不随见证数重算）。严格保守：被匹配事实若真在谈论见证里的
+  // 自由变量 x，x 在该事实中必是**自由**出现（parse 拒绝量词绑定器与账本变量撞名），不会触发守卫；
+  // 触发的只会是按名混淆的配对。可达性低（学生须在 x 入账本前写下恒真式），但先于本分支存在。
   if (target.kind === 'exists') {
     const v = target.var;
     const wits: Term[] = [];
-    for (const f of facts) wits.push(...freeSubStmtTerms(f.stmt));
+    const factBinders: ReadonlySet<string>[] = [];   // 与 facts 同下标：该事实内全部绑定变量名（裁决 #18）
+    for (const f of facts) {
+      wits.push(...freeSubStmtTerms(f.stmt));
+      const fb = new Set<string>();
+      binderNames(f.stmt, fb);
+      factBinders.push(fb);
+    }
     const innerBinders = new Set<string>();
     binderNames(target.body, innerBinders);
     const realWits = wits.filter((t) => isRealValuedWitness(t) && !freeTermVars(t).some((w) => innerBinders.has(w)));
     for (const t of realWits) {
       const inst = substStmt(target.body, { [v]: t });
-      for (const f of facts) {
+      const tFree = freeTermVars(t);
+      for (let i = 0; i < facts.length; i++) {
+        // 裁决 #18：见证的自由变量与**被匹配事实**的绑定变量同名 → 按名比对会被事实的绑定器「捕获」，不比较
+        if (tFree.some((w) => factBinders[i]!.has(w))) continue;
+        const f = facts[i]!;
         if (alphaEqualSym(inst, f.stmt)) return { propId: f.propId, via: `存在引入（${v}:=${termKey(t)}）` };
       }
     }
