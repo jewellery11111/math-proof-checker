@@ -41,6 +41,20 @@ describe('判断语句审计（第三轮裁决 #2）', () => {
     expect(r.usedPropIds).toContain('F');
     expect(r.state!.props['Q']!.color).toBe('green');
   });
+  it('1b. 裁决 #19：前提的 ∩ 交换写法走结构通道——F = x>2 ∩ y>1（绿）⟹ Q = y>1 ∩ x>2 → 「一致」、Q 绿；对照：换序后内容不同仍不可审计', () => {
+    // 修复前：alphaEqualSym 按位比对 and 各支 → 结构不中 → 结论多支走 CAD（stub unknown）→ E5_NOT_AUDITABLE
+    const st = mk({ F: { text: 'x>2 ∩ y>1', color: 'green' }, Q: { text: 'y>1 ∩ x>2', color: 'gray' } });
+    const r = judge(st, noAuditor, ['F'], 'Q');
+    expect(r.ok).toBe(true);
+    expect(r.usedPropIds).toContain('F');
+    expect(r.state!.props['Q']!.color).toBe('green');
+    expect(r.state!.edges[0]!.premises).toEqual(['F']);
+    // 对照：无序只是置换，不是内容放宽——y>1 ∩ x>3 不被 x>2 ∩ y>1 承载
+    const st2 = mk({ F: { text: 'x>2 ∩ y>1', color: 'green' }, Q: { text: 'y>1 ∩ x>3', color: 'gray' } });
+    const r2 = judge(st2, noAuditor, ['F'], 'Q');
+    expect(r2.ok).toBe(false);
+    expect(r2.feedback[0]!.code).toBe('E5_NOT_AUDITABLE');
+  });
   it('2. 全称消去：U ⟹ x0≥m+1（对称实例化，ℕ 约定归一）', () => {
     const st = mk({ U: { text: '∀ℕ t, t≤x0', color: 'blue' }, Q: { text: 'x0≥m+1', color: 'gray' } });
     const r = judge(st, noAuditor, ['U'], 'Q');

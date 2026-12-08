@@ -312,6 +312,20 @@ describe('applyTheoremFn 四道关卡', () => {
       expect(r.state!.props['w.r']!.color).toBe('blue');
     }
   });
+  it('㊷ 裁决 #19：wei 条件两支换序 ∃M,m, ∀n, aₙ≤M ∩ m≤aₙ（蓝）→ ok，w.r 蓝（∩/∪ 支无序匹配）', () => {
+    // 修复前：模板 m≤aₙ ∩ aₙ≤M 与学生的 aₙ≤M ∩ m≤aₙ 在 alphaEqualSym 按位比对下不等 → E2 第 1 条
+    let st = seqScenario('wei', ex('M', 'Real', ex('m', 'Real', fa('n', 'Nat', andS(le(aₙ, M), le(mB, aₙ))))));
+    st = setColor(st, 'B', 'blue');
+    const r = applyTheoremFn(st, noAuditor, 'wei', ['aₙ'], 'w', ['B']);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.state!.props['w.r']!.color).toBe('blue');
+    expect(r.state!.vars['w']!.active).toBe(true);
+    // 对照：换序不是放宽——aₙ≤M ∩ aₙ≤M（下界支丢失）仍 E2 第 1 条
+    const bad = applyTheoremFn(seqScenario('wei', ex('M', 'Real', ex('m', 'Real', fa('n', 'Nat', andS(le(aₙ, M), le(aₙ, M)))))), noAuditor, 'wei', ['aₙ'], 'w', ['B']);
+    expect(bad.ok).toBe(false);
+    expect(bad.feedback[0]!.message).toContain('第 1 条');
+  });
   it('㉔ B2 ge→gt：inf 下界写作 ∃ℝ M, ∀ℕ n, aₙ>M（蓝）→ ok，s.p 蓝（指标形输出不变）；对照 sup 不认下界', () => {
     let st = seqScenario('inf', ex('M', 'Real', fa('n', 'Nat', gt(aₙ, M))));
     st = setColor(st, 'B', 'blue');
@@ -691,5 +705,27 @@ describe('applyJudgedFn 判定型', () => {
       delete THEOREM_FNS[FIX];
     }
     expect(THEOREM_FNS[FIX]).toBeUndefined();
+  });
+  it('㊸ 裁决 #19：conv_bounded 结论两支换序 ∃M,m, ∀n, aₙ≤M ∩ m≤aₙ → 判定 ok、P 继承绿并记边；对照：换序不放宽内容（下界支写成 m<aₙ 的严格形仍 E2 结论侧）', () => {
+    // 结论侧锚定 cp、不放宽（㉗）——但 ∩ 交换是真等价，不在「放宽」之列：模板 m≤aₙ ∩ aₙ≤M 与结论
+    // aₙ≤M ∩ m≤aₙ 经无序匹配一致
+    let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['conv_bounded'] });
+    st = applyConstruct(st, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st;
+    st = applyDecl(st, 'Q', [], ex('a', 'Real', limOf(vr('aₙ', 'Seq'), vr('a', 'Real')))).state ?? st;
+    st = setColor(st, 'Q', 'green');
+    st = applyDecl(st, 'P', [], ex('M', 'Real', ex('m', 'Real', fa('n', 'Nat', andS(le(aₙ, M), le(mB, aₙ)))))).state ?? st;
+    const r = applyJudgedFn(st, noAuditor, 'conv_bounded', 'P', 'Q', ['aₙ']);
+    expect(r.ok).toBe(true);
+    expect(r.state!.props['P']!.color).toBe('green');
+    expect(r.state!.edges.some((e) => e.premises.includes('Q') && e.conclusion === 'P')).toBe(true);
+    // 对照：无序只是置换——aₙ<M ∩ m<aₙ（严格有界换序）仍是 ㉗ 的结论侧失配
+    let st2 = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['conv_bounded'] });
+    st2 = applyConstruct(st2, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st2;
+    st2 = applyDecl(st2, 'Q', [], ex('a', 'Real', limOf(vr('aₙ', 'Seq'), vr('a', 'Real')))).state ?? st2;
+    st2 = setColor(st2, 'Q', 'green');
+    st2 = applyDecl(st2, 'P', [], ex('M', 'Real', ex('m', 'Real', fa('n', 'Nat', andS(lt(aₙ, M), lt(mB, aₙ)))))).state ?? st2;
+    const r2 = applyJudgedFn(st2, noAuditor, 'conv_bounded', 'P', 'Q', ['aₙ']);
+    expect(r2.ok).toBe(false);
+    expect(r2.feedback[0]!.message).toContain('结论侧');
   });
 });

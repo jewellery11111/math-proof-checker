@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { gt, le, ge, lt, vr, num, fa, ex } from '../../src/statement';
+import { gt, le, ge, lt, vr, num, fa, ex, andS, orS } from '../../src/statement';
+import type { Stmt } from '../../src/types';
 import { mkLedger, noAuditor } from './helpers';
 import { applyDecl } from '../../src/v2/decl';
 import { applyRefute } from '../../src/v2/refute';
@@ -100,5 +101,24 @@ describe('矛盾语句四步链', () => {
     const r = applyDecl(out, 'P', [{ name: 'x0', sort: 'Real', kind: 'ref' }], gt(vr('x0', 'Real'), num('0')));
     expect(r.ok).toBe(false);
     expect(r.feedback[0]!.code).toBe('E1_UNINTRODUCED_VAR');
+  });
+  it('10. 裁决 #19：矛盾对两侧 ∩/∪ 交换互认——J3 = x0>s ∩ s>0，J4 = s≤0 ∪ x0≤s（¬J3 的两支换序）→ 通过；对照：∪ 支改成 x0<s 仍 E6_CONTRA_NOT_NEGATION', () => {
+    // negationPair 经 normalizeStmt：¬(x0>s ∩ s>0) = x0≤s ∪ s≤0；J4 把这两支换序——and/or 无序匹配后互认。
+    // 修复前按位比对 → E6_CONTRA_NOT_NEGATION
+    const buildPair = (second: Stmt) => {
+      let st = refuted();
+      st = applyDecl(st, 'J3', [], andS(gt(vr('x0', 'Real'), vr('s', 'Real')), gt(vr('s', 'Real'), num('0')))).state ?? st;
+      st = applyDecl(st, 'J4', [], orS(le(vr('s', 'Real'), num('0')), second)).state ?? st;
+      st = setColor(st, 'J3', 'blue');
+      st = setColor(st, 'J4', 'blue');
+      return st;
+    };
+    const ok = applyContradiction(buildPair(le(vr('x0', 'Real'), vr('s', 'Real'))), 'J3', 'J4', 'T');
+    expect(ok.ok).toBe(true);
+    expect(ok.state!.props['T']!.color).toBe('green');
+    // 对照：无序匹配不放宽内容——x0<s 不是 ¬(x0>s)（那是 x0≤s）
+    const bad = applyContradiction(buildPair(lt(vr('x0', 'Real'), vr('s', 'Real'))), 'J3', 'J4', 'T');
+    expect(bad.ok).toBe(false);
+    expect(bad.feedback[0]!.code).toBe('E6_CONTRA_NOT_NEGATION');
   });
 });

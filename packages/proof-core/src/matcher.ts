@@ -88,9 +88,11 @@ function alphaStmt(a0: Stmt, b0: Stmt, m: VarMap, symRel = false): boolean {
     }
     case 'and':
     case 'or': {
+      // 裁决 #19：P∩Q ≡ Q∩P、P∪Q ≡ Q∪P 是真等价——各支**无序**配对（双射 + 回溯 + α 映射快照回滚，
+      // 见 matchUnordered）。implies/not/量词/原子保持原结构顺序（⟹ 两侧换位是不同的命题）。
       const bb = b as typeof a;
       if (a.parts.length !== bb.parts.length) return false;
-      return a.parts.every((p, i) => alphaStmt(p, bb.parts[i]!, m, symRel));
+      return matchUnordered(a.parts, bb.parts, m, symRel);
     }
     case 'implies': {
       const bb = b as typeof a;
@@ -110,6 +112,37 @@ function alphaStmt(a0: Stmt, b0: Stmt, m: VarMap, symRel = false): boolean {
       return ok;
     }
   }
+}
+
+/**
+ * 无序配对（裁决 #19：∩/∪ 支交换真等价，alphaStmt 的 and/or 分支用）。
+ * aParts[i..] 的每一支须与 bParts 中某个**尚未用过**的支 α 等价（双射），全程共用同一个 α 映射 m——
+ * 一支内建立的改名对后续各支可见，保证 α 映射一致。
+ * 回溯：aParts[i] 依次试每个未用候选 bParts[j]；**每次尝试前对 m 做整体快照，失败即回滚**——失败的
+ * 配对在 m 中新增/改写的绑定不得残留到下一个候选（配对失败回滚后，下一个候选须在干净的 m 上比较；
+ * 外层量词已建立的绑定则须原样保留）。m 是可变对象，被 judge / negationPair / 定理函数前提关共用，
+ * 残留会造成假阳性/假阴性。
+ * 现状下量词分支（alphaStmt 的 forall/exists）与 setComp 分支（alphaTerm）自身在成功/失败两条路径上
+ * 都恢复 m，本快照是第二道保险：日后任何会写 m 的新分支漏了恢复，这里兜住。
+ * parts 规模 ≤4，最坏 O(k!) 可忽略。
+ */
+function matchUnordered(
+  aParts: readonly Stmt[], bParts: readonly Stmt[], m: VarMap, symRel: boolean,
+  i = 0, used: boolean[] = new Array<boolean>(bParts.length).fill(false),
+): boolean {
+  if (i === aParts.length) return true;
+  const head = aParts[i]!;
+  for (let j = 0; j < bParts.length; j++) {
+    if (used[j]) continue;
+    const snapshot = { ...m };
+    used[j] = true;
+    if (alphaStmt(head, bParts[j]!, m, symRel) && matchUnordered(aParts, bParts, m, symRel, i + 1, used)) return true;
+    // 回滚：撤销本次尝试在 m 中新增的绑定、恢复被改写的绑定
+    used[j] = false;
+    for (const k of Object.keys(m)) delete m[k];
+    Object.assign(m, snapshot);
+  }
+  return false;
 }
 
 export function alphaEqual(a: Stmt, b: Stmt): boolean {
