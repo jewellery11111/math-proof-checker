@@ -1,6 +1,6 @@
 // 结构一致工具箱（spec §6.0）：§2 六条 + 规则 7/8 + 背景规则 sup_least / seq_nonempty
 import type { Stmt, Term } from '../types';
-import { alphaEqualSym, alphaTermEqual, substStmt, normalizeStmt } from '../matcher';
+import { alphaEqualSym, alphaTermEqual, substStmt, normalizeStmt, freeTermVars } from '../matcher';
 import { vr } from '../statement';
 import type { LedgerState } from './types';
 import type { Sort } from '../types';
@@ -61,6 +61,74 @@ export function subStmtTerms(s: Stmt): Term[] {
   };
   walk(s);
   return acc;
+}
+
+/**
+ * 自由子项收集（裁决 #17，规则 7 专用）：与 subStmtTerms 同一遍历序，但带**绑定器集**——
+ * forall/exists 下探体时把量词变量加入集（嵌套量词递归累积），项只在「不含绑定器集内变量」时入列；
+ * 复合项含绑定变量（如 ∀ℕ n, aₙ≤n+1 的 n+1）整体不入列，其闭子项（1）照常入列。
+ * 动因：规则 7 取**事实**的子项作 ∃ 的见证，哑变量不是「上下文已有的具体项」——W = ∀ℕ n, aₙ≤n 的 n
+ * 是 Nat 排序（过 #16 实数值守卫），代入 ∃M, ∀ℕ n, aₙ≤M 得 ∀n, aₙ≤n＝W 自身（subst 只查 map 键遮蔽、
+ * alphaTerm 按名比对，哑变量被 target 的内层 ∀n 捕获）→ 「存在引入（M:=n）」；而 W 不蕴含有界（aₙ=n−1 反例）。
+ * setComp 的 v 是项内绑定器：freeTermVars 已排除它，故 setComp 项按其真自由变量判定。
+ * 规则 6 的候选（cands = subStmtTerms(target)）**仍用旧函数**——那里候选是 target 的子项、被代进事实的
+ * 量词位置，含哑变量是合法的（走查例 1 步骤 9 的 m 即靶命题内层 ∃ 的见证）。
+ */
+export function freeSubStmtTerms(s: Stmt): Term[] {
+  const acc: Term[] = [];
+  const walk = (x: Stmt, bound: ReadonlySet<string>): void => {
+    switch (x.kind) {
+      case 'atom': x.args.forEach((t) => freeSubTermsOf(t, bound, acc)); break;
+      case 'and': case 'or': x.parts.forEach((p) => walk(p, bound)); break;
+      case 'implies': walk(x.antecedent, bound); walk(x.consequent, bound); break;
+      case 'not': walk(x.inner, bound); break;
+      case 'forall': case 'exists': walk(x.body, new Set(bound).add(x.var)); break;
+    }
+  };
+  walk(s, new Set());
+  return acc;
+}
+
+function freeSubTermsOf(t: Term, bound: ReadonlySet<string>, acc: Term[]): void {
+  if (!freeTermVars(t).some((v) => bound.has(v))) acc.push(t);
+  switch (t.kind) {
+    case 'abs': freeSubTermsOf(t.inner, bound, acc); break;
+    case 'binop': freeSubTermsOf(t.left, bound, acc); freeSubTermsOf(t.right, bound, acc); break;
+    case 'pow': freeSubTermsOf(t.base, bound, acc); freeSubTermsOf(t.exp, bound, acc); break;
+    case 'rangeOf': freeSubTermsOf(t.seq, bound, acc); break;
+    case 'interval': freeSubTermsOf(t.lo, bound, acc); freeSubTermsOf(t.hi, bound, acc); break;
+    case 'apply': freeSubTermsOf(t.f, bound, acc); freeSubTermsOf(t.arg, bound, acc); break;
+    default: break;
+  }
+}
+
+/**
+ * 语句内全部绑定变量名（裁决 #17 同名检查用）：forall/exists 的量词变量（递归）+ 项内 setComp 的 v。
+ * 见证项的自由变量若与此集同名，代入 target.body 时会被内层绑定器捕获（subst 对量词体只查 map 键遮蔽、
+ * 不改名；aₙ 等下标不透明名更无法靠改名规避）——这是「见证须自由于来源事实」之外的第二道保险：
+ * n 在另一事实 F2 中自由（如规则 8 激活的 ℕ 见证变量）仍会被 target 的 ∀n 捕获。
+ */
+function binderNames(s: Stmt, acc: Set<string>): void {
+  switch (s.kind) {
+    case 'atom': s.args.forEach((t) => termBinderNames(t, acc)); break;
+    case 'and': case 'or': s.parts.forEach((p) => binderNames(p, acc)); break;
+    case 'implies': binderNames(s.antecedent, acc); binderNames(s.consequent, acc); break;
+    case 'not': binderNames(s.inner, acc); break;
+    case 'forall': case 'exists': acc.add(s.var); binderNames(s.body, acc); break;
+  }
+}
+
+function termBinderNames(t: Term, acc: Set<string>): void {
+  switch (t.kind) {
+    case 'abs': termBinderNames(t.inner, acc); break;
+    case 'binop': termBinderNames(t.left, acc); termBinderNames(t.right, acc); break;
+    case 'pow': termBinderNames(t.base, acc); termBinderNames(t.exp, acc); break;
+    case 'rangeOf': termBinderNames(t.seq, acc); break;
+    case 'interval': termBinderNames(t.lo, acc); termBinderNames(t.hi, acc); break;
+    case 'apply': termBinderNames(t.f, acc); termBinderNames(t.arg, acc); break;
+    case 'setComp': acc.add(t.v.name); binderNames(t.body, acc); break;
+    default: break;
+  }
 }
 
 export interface MatchResult { propId: string; via: string }
@@ -178,21 +246,32 @@ export function matchEstablished(target: Stmt, facts: EstablishedFact[], st: Led
     }
   }
   // 规则 7：存在引入（target 本身是 ∃，由具体事实充当例子）。
-  // 见证候选取自**事实**的全部子项（简报原稿误用 target 子项）——spec §6.0 规则 7：
+  // 见证候选取自**事实**的子项（简报原稿误用 target 子项）——spec §6.0 规则 7：
   // "上下文已有具体项 t（现有变量或表达式）使 P(t) 可结构匹配"，例子只能来自上下文事实
   // （如 ∃t,t∈ℕ 由事实 1∈ℕ 消解，见证 1 不在 target 的子项里）。
   // 裁决 #16：见证须为**实数值项**（isRealValuedWitness，与 boundShape 的 isRealValuedBound 同口径：
   // 值排序 / num / abs·binop·pow 递归，拒 const·apply·rangeOf·interval·setComp）。此前不查排序，
   // ∀ℕ n, aₙ≤aₙ₊₁（单调条件）的 Seq 排序项 aₙ₊₁ 会顶替 ∃ℝ M 的见证——P(aₙ₊₁) 正是该事实自身，
   // 「只给单调、不给有界」即 mono_bounded/sup(seq) 过前提关且染蓝（aₙ=n 是反例）。
+  // 裁决 #17（同根第二洞——哑变量不是具体项）：见证须为**被匹配事实的自由子项**，两道守卫——
+  // ① 候选改用 freeSubStmtTerms（带绑定器集）：事实内绑定的变量（forall/exists 量词变量，含嵌套；复合项
+  //    含绑定变量如 n+1 同拒）不入候选。#16 的排序守卫挡不住它：W = ∀ℕ n, aₙ≤n 的 n 是 Nat 排序，
+  //    代入 ∃M, ∀ℕ n, aₙ≤M 得 ∀n, aₙ≤n＝W 自身（subst 只查 map 键遮蔽、alphaTerm 按名比对，哑变量被
+  //    target 的内层 ∀n 捕获），而 W 不蕴含有界（aₙ=n−1 反例）；
+  // ② 同名检查（双保险）：见证项的自由变量与 target.**body** 内层绑定变量（binderNames）同名 → 跳过——
+  //    n 在另一事实 F2 中自由（如规则 8 激活的 ℕ 见证变量）仍会被 target 的 ∀n 捕获。
+  //    不查 target 自己的 v：见证若是事实里自由的同名变量 M，代入 {M: M} 是恒等代入，健全。
   // 不加 isRealValuedBound 的「≠ 量词变量 v」检查：那里的 v 是 boundShape 所在语句自己的哑变量；
-  // 这里的 v 是 target 的绑定变量，事实里的同名变量是该事实的自由变量（一个具体的数），作见证健全。
-  // 保留：num 见证（1∈A 对 ∃t:Real，Nat 的 1 对 Real 目标）、Real 变量见证（sup 输出 s.p=∀ℕ n, aₙ≤s 的 s）。
+  // 这里要求的是见证自由于**来源事实**（①②），与是否和 target 的 v 同名无关。
+  // 保留：num 见证（1∈A 对 ∃t:Real，Nat 的 1 对 Real 目标）、Real 变量见证（sup 输出 s.p=∀ℕ n, aₙ≤s 的 s）、
+  // 事实里自由的账本变量 M（∀n, aₙ≤M 对 ∃M′, ∀n, aₙ≤M′，恒等代入）。
   if (target.kind === 'exists') {
     const v = target.var;
     const wits: Term[] = [];
-    for (const f of facts) wits.push(...subStmtTerms(f.stmt));
-    const realWits = wits.filter(isRealValuedWitness);
+    for (const f of facts) wits.push(...freeSubStmtTerms(f.stmt));
+    const innerBinders = new Set<string>();
+    binderNames(target.body, innerBinders);
+    const realWits = wits.filter((t) => isRealValuedWitness(t) && !freeTermVars(t).some((w) => innerBinders.has(w)));
     for (const t of realWits) {
       const inst = substStmt(target.body, { [v]: t });
       for (const f of facts) {
@@ -219,11 +298,12 @@ const isNatSet = (t: Term): boolean => t.kind === 'var' && t.name === 'ℕ' && t
 
 /**
  * 值排序（与 smt-translate 的 VALUE_SORTS 同口径；本地另立，不跨模块 import）：可作实数值出现的项的变量排序。
- * 审查修复（Ruling P5）：指标形两支的 bound X 须为**实数值项**——否则 ∀ℕ n, aₙ≤aₙ₊₁（单调递增条件，
+ * 审查修复（Ruling P5）：boundShape 的 bound X 须为**实数值项**——否则 ∀ℕ n, aₙ≤aₙ₊₁（单调递增条件，
  * mono_bounded 流程里与 s.p 并存）会被当成「aₙ 以 aₙ₊₁ 为上界」，s≤aₙ₊₁ 假阳性。判据两条：
  * ① X 不含**量词变量 v**（∀ℕ n, aₙ≤n 的 bound 是哑变量 n）；② 递归遍历，每个 var 的 sort ∈ VALUE_SORTS
  *（aₙ₊₁ 的下标含 n 但引擎视为不透明名，「v 出现」抓不到，须靠排序判）。复合项递归；
  * const/apply/rangeOf/interval/setComp 非实数值项 → 拒（与 smt-translate 的 isRealValuedTerm 同口径）。
+ * P5 时只挂指标形两支；裁决 #17 起成员支 / ℕ 哨兵支同挂（四支同口径）。
  */
 const VALUE_SORTS: ReadonlySet<Sort> = new Set(['Real', 'RealPos', 'Rat', 'RatPos', 'Int', 'Nat', 'NatPos']);
 
@@ -232,7 +312,7 @@ const VALUE_SORTS: ReadonlySet<Sort> = new Set(['Real', 'RealPos', 'Rat', 'RatPo
  * 差别是这里 var 的排序取 Term 自带 sort 字段——boundShape 是纯函数，不查账本）：
  * num 通过；var 交 varOk 判定；abs/binop/pow（含指数）递归；const/apply/rangeOf/interval/setComp 非实数值项 → 拒。
  * 两个调用方只差 varOk：
- * - isRealValuedBound（boundShape 的 bound 守卫，Ruling P5）：另拒量词变量 v 本身；
+ * - isRealValuedBound（boundShape 四支的 bound 守卫，Ruling P5 + 裁决 #17）：另拒量词变量 v 本身；
  * - isRealValuedWitness（matchEstablished 规则 7 的见证守卫，裁决 #16）：只查排序。
  */
 function isRealValuedTerm(x: Term, varOk: (y: Extract<Term, { kind: 'var' }>) => boolean): boolean {
@@ -246,14 +326,16 @@ function isRealValuedTerm(x: Term, varOk: (y: Extract<Term, { kind: 'var' }>) =>
   }
 }
 
-/** boundShape 用：另拒量词变量 v（∀ℕ n, aₙ≤n 的 bound 是哑变量 n，不是上界）——行为与提炼前逐字相同 */
+/** boundShape 用：另拒量词变量 v（∀ℕ n, aₙ≤n / ∀t∈A ⟹ t≤t+1 的 bound 含哑变量 v，不是上界）——判据自 Ruling P5 起逐字不变，裁决 #17 起四支同挂 */
 function isRealValuedBound(x: Term, v: string): boolean {
   return isRealValuedTerm(x, (y) => y.name !== v && VALUE_SORTS.has(y.sort));
 }
 
 /**
  * 规则 7 见证用：见证 t 须为实数值项（裁决 #16）。不加 isRealValuedBound 的「≠ 量词变量」检查——
- * 规则 7 的 v 是 **target** 的绑定变量，事实里的同名变量是该事实的自由变量（一个具体的数），作见证健全。
+ * 规则 7 的 v 是 **target** 的绑定变量；见证是否为「具体项」不取决于它与 v 是否同名，而取决于它是否
+ * 自由于来源事实（裁决 #17，由 freeSubStmtTerms + 同名检查把关）：事实里自由的同名变量 M 作见证健全
+ *（恒等代入），事实内绑定的 M 则在 freeSubStmtTerms 处即被剔除。
  */
 function isRealValuedWitness(t: Term): boolean {
   return isRealValuedTerm(t, (y) => VALUE_SORTS.has(y.sort));
@@ -267,7 +349,10 @@ function isRealValuedWitness(t: Term): boolean {
  * 指标形（裁决 #14）：数列的上界也写作 ∀ℕ n, aₙ≤X——canon 后为 ∀n∈ℝ, n∈ℕ ⟹ aₙ≤X（前件是内建数集
  * ℕ、结论 le 的首参是 Seq 变量 aₙ；数列参数的 sup 自裁决 #14 起输出此形）。两个分支各扩一条：
  * implies 分支认「in(v, ℕ) ⟹ le(T:Seq, X)」，裸原子分支认「le(T:Seq, X)」（学生文本 ∀ℝ n, aₙ≤X 即此形）。
- * 两支均要求 bound X 为实数值项（isRealValuedBound，审查修复 Ruling P5）。
+ * **四支的 bound X 均须为实数值项且不含量词变量 v**（isRealValuedBound，审查修复 Ruling P5 + 裁决 #17）：
+ * 指标形两支自 Ruling P5 起；旧成员支 / ℕ 哨兵支自裁决 #17 起（T3 遗留收口）——恒真式 ∀t, t∈A ⟹ t≤t+1
+ * / ∀ℕ t, t≤t+1 曾被提取为「上界形」（bound = t+1），与学生自由项 t+1 同名即配对 → s≤t+1 假阳性；
+ * sup_least 要求 X 是 A 的（与 t 无关的）实数上界，X 含 v 时该语句只是逐点平凡式。
  * 集键取序列项 aₙ 这个 Term 本身——与成员形 in(t, aₙ) 的集键同为 aₙ，两形交叉配对可行。
  * 只认 le（s 是上界 ⟹ s≤X 对 x 取 ≤ 才健全；`<` 不认——s 可能等于上界）。
  */
@@ -277,7 +362,8 @@ function boundShape(s: Stmt): { set: Term; bound: Term } | null {
   const body = s.body;
   if (body.kind === 'atom' && body.pred === 'le' && body.args.length === 2) {
     const [l, r] = body.args;
-    if (l!.kind === 'var' && l.name === v) return { set: { kind: 'var', name: `ℕ(${v})`, sort: 'RSet' }, bound: r! };
+    // ℕ 哨兵支：∀v, v≤X（裁决 #17 起挂守卫：X 须为实数值项且不含 v）
+    if (l!.kind === 'var' && l.name === v) return isRealValuedBound(r!, v) ? { set: { kind: 'var', name: `ℕ(${v})`, sort: 'RSet' }, bound: r! } : null;
     if (isSeqVar(l!) && isRealValuedBound(r!, v)) return { set: l!, bound: r! };   // 指标形裸原子（未 canon）：∀v, aₙ≤X
     return null;
   }
@@ -285,10 +371,13 @@ function boundShape(s: Stmt): { set: Term; bound: Term } | null {
     const ante = body.antecedent;
     if (ante.kind === 'atom' && ante.pred === 'in' && ante.args[0]!.kind === 'var' && ante.args[0]!.name === v) {
       const cons = body.consequent;
-      if (cons.kind === 'atom' && cons.pred === 'le') {
-        if (cons.args[0]!.kind === 'var' && cons.args[0]!.name === v) return { set: ante.args[1]!, bound: cons.args[1]! };
+      if (cons.kind === 'atom' && cons.pred === 'le' && cons.args.length === 2) {
+        // 成员支：∀v, v∈A ⟹ v≤X（裁决 #17 起挂守卫：X 须为实数值项且不含 v）
+        if (cons.args[0]!.kind === 'var' && cons.args[0]!.name === v) {
+          return isRealValuedBound(cons.args[1]!, v) ? { set: ante.args[1]!, bound: cons.args[1]! } : null;
+        }
         // 指标形 canon 后：∀v, v∈ℕ ⟹ aₙ≤X（前件须是内建数集 ℕ，普通集合的前件不走此支；X 须为实数值项）
-        if (cons.args.length === 2 && isNatSet(ante.args[1]!) && isSeqVar(cons.args[0]!) && isRealValuedBound(cons.args[1]!, v)) {
+        if (isNatSet(ante.args[1]!) && isSeqVar(cons.args[0]!) && isRealValuedBound(cons.args[1]!, v)) {
           return { set: cons.args[0]!, bound: cons.args[1]! };
         }
       }

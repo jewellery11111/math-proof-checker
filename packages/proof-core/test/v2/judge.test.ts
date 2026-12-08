@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { gt, le, vr, ex, fa } from '../../src/statement';
+import { gt, le, vr, ex, fa, atom, bin, imp, num } from '../../src/statement';
 import { mkLedger, noAuditor } from './helpers';
 import { tableAuditor, stmtKey, stubAuditor } from '../../src/v2/auditor';
 import { judge } from '../../src/v2/judge';
@@ -228,5 +228,51 @@ describe('裁决 #14：数列 sup 输出二分，s.r 指标形下游（结构通
     const r2 = judge(st, noAuditor, ['W'], 'Q2');
     expect(r2.ok).toBe(false);
     expect(r2.feedback[0]!.code).toBe('E5_NOT_AUDITABLE');
+  });
+});
+
+// 裁决 #17 B（T3 遗留收口，账级）：sup_least 背景规则对 boundShape 旧两支（成员支/ℕ 哨兵支）的 bound 不设限——
+// 恒真式 ∀t, t∈A ⟹ t≤t+1 被提取为「A 以 t+1 为上界」，与学生结论 s≤t+1（t 自由）配对 → 假阳性。
+// 修复前：judge(['U'], 'Q') 对 Q = s≤t+1 给出 ok（「本步用到：U、s.p」）。函数级钉见 audit.test「背景规则 sup_least」。
+describe('裁决 #17 B：恒真式上界形不配 sup_least（账级）', () => {
+  function supSetA() {
+    let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['sup'] });
+    st = applyConstruct(st, { name: 'A', sort: 'RSet', kind: 'new' }).state ?? st;
+    st = applyConstruct(st, { name: 't', sort: 'Real', kind: 'new' }).state ?? st;
+    // B = ∃ℝ M, ∀ℝ t, t∈A ⟹ t≤M（上界）、E = 1∈A（非空见证，规则 7 num 见证）→ 蓝
+    st = applyDecl(st, 'B', [], ex('M', 'Real', fa('t', 'Real', imp(atom('in', vr('t', 'Real'), vr('A', 'RSet')), le(vr('t', 'Real'), vr('M', 'Real')))))).state ?? st;
+    st = setColor(st, 'B', 'blue');
+    st = applyDecl(st, 'E', [], atom('in', num('1'), vr('A', 'RSet'))).state ?? st;
+    st = setColor(st, 'E', 'blue');
+    const sup = applyTheoremFn(st, noAuditor, 'sup', ['set A'], 's', ['B', 'E']);
+    expect(sup.ok).toBe(true);
+    return sup.ok ? sup.state! : st;
+  }
+  it('⒜ U = ∀ℝ t, t∈A ⟹ t≤t+1（蓝，恒真式）⟹ Q = s≤t+1 → E5_NOT_AUDITABLE（修复前 ok：sup_least 假阳性）', () => {
+    let st = supSetA();
+    expect(st.props['s.p']!.formula).toEqual(fa('t', 'Real', imp(atom('in', vr('t', 'Real'), vr('A', 'RSet')), le(vr('t', 'Real'), vr('s', 'Real')))));
+    st = applyDecl(st, 'U', [], fa('t', 'Real', imp(atom('in', vr('t', 'Real'), vr('A', 'RSet')), le(vr('t', 'Real'), bin('plus', vr('t', 'Real'), num('1'))))))!.state ?? st;
+    st = setColor(st, 'U', 'blue');
+    const q = parseDeclStep('lem Q = s≤t+1', envOfState(st));
+    expect(q.ok).toBe(true);
+    if (!q.ok) return;
+    st = applyDecl(st, 'Q', q.value.params, q.value.formula).state ?? st;
+    const r = judge(st, noAuditor, ['U'], 'Q');
+    expect(r.ok).toBe(false);
+    expect(r.feedback[0]!.code).toBe('E5_NOT_AUDITABLE');
+  });
+  it('⒝ 对照保留：U′ = ∀ℝ t, t∈A ⟹ t≤y（y 自由 Real）⟹ Q′ = s≤y → 结构命中（sup_least 合法用法）', () => {
+    let st = supSetA();
+    st = applyConstruct(st, { name: 'y', sort: 'Real', kind: 'new' }).state ?? st;
+    st = applyDecl(st, 'U2', [], fa('t', 'Real', imp(atom('in', vr('t', 'Real'), vr('A', 'RSet')), le(vr('t', 'Real'), vr('y', 'Real'))))).state ?? st;
+    st = setColor(st, 'U2', 'blue');
+    const q = parseDeclStep('lem Q2 = s≤y', envOfState(st));
+    expect(q.ok).toBe(true);
+    if (!q.ok) return;
+    st = applyDecl(st, 'Q2', q.value.params, q.value.formula).state ?? st;
+    const r = judge(st, noAuditor, ['U2'], 'Q2');
+    expect(r.ok).toBe(true);
+    expect(r.usedPropIds).toContain('s.p');
+    expect(r.state!.props['Q2']!.color).toBe('blue');
   });
 });

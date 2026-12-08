@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { vr, num, gt, ge, le, lt, inA, fa, ex, imp, andS, atom } from '../../src/v2/builders';
 import { bin, notS, orS } from '../../src/statement';
 import type { Stmt, Sort, Term } from '../../src/types';
-import { matchEstablished, supLeastMatch, negationPair, establishedFacts, seqNonemptyMatch, canonQuant, relaxVariants, type EstablishedFact } from '../../src/v2/audit';
+import { matchEstablished, supLeastMatch, negationPair, establishedFacts, seqNonemptyMatch, canonQuant, relaxVariants, subStmtTerms, freeSubStmtTerms, type EstablishedFact } from '../../src/v2/audit';
 import { alphaEqualSym } from '../../src/matcher';
 import { initLedger, assertedForm } from '../../src/v2/types';
 import { declareProp, declareVar, setColor, activateVar } from '../../src/v2/ledger';
@@ -106,6 +106,93 @@ describe('规则 7 见证排序守卫（裁决 #16：见证须为实数值项）
   });
 });
 
+describe('规则 7 见证自由性（裁决 #17：见证须为被匹配事实的自由子项 + 同名防捕获）', () => {
+  // 手推：#16 的实数值守卫只查排序，W = ∀ℕ n, aₙ≤n 的子项 n 是 Nat 排序——过守卫。规则 7 取它作
+  // ∃M, ∀ℕ n, aₙ≤M 的见证：substStmt(target.body, {M: n}) 下探到 ∀n 体（map 无 'n' 键不触发遮蔽），
+  // 得 ∀n, aₙ≤n＝W 自身，alphaEqualSym 按名比对命中 → via「存在引入（M:=n）」。数学上 W 不蕴含有界
+  //（aₙ=n−1：W 真、无上界）。根因：哑变量不是「上下文已有的具体项」。守卫两条——
+  // ① 自由子项：收集某事实的见证时排除该事实内绑定的变量（forall/exists 量词变量，含嵌套；复合项含
+  //    绑定变量如 n+1 同样排除，递归查项内 var）； witness 须自由于**它所来自的事实**；
+  // ② 同名检查（双保险）：见证项的自由变量与 target.body 内层量词绑定变量同名 → 跳过（防跨事实捕获：
+  //    n 在另一事实 F2 中自由——如规则 8 激活的 ℕ 见证变量——仍会被 target 的 ∀n 捕获）。
+  //    不查 target 自己的 v：见证 M 对 target ∃M, … 是恒等代入，健全。
+  const aₙ = vr('aₙ', 'Seq');
+  const M = vr('M', 'Real');
+  const s = vr('s', 'Real');
+  const x0 = vr('x0', 'Real');
+  const stWith = (): ReturnType<typeof mkLedger> => {
+    let st = mkLedger();
+    for (const v of [['aₙ', 'Seq'], ['x0', 'Real'], ['s', 'Real'], ['M', 'Real'], ['n', 'Nat'], ['k', 'Nat']] as Array<[string, Sort]>) {
+      st = declareVar(st, { name: v[0], sort: v[1], active: true, props: [] });
+    }
+    return st;
+  };
+  const target = ex('M', 'Real', fa('n', 'Nat', le(aₙ, M)));            // ∃M, ∀ℕ n, aₙ≤M（mono_bounded/sup 条件①）
+  it('洞 A：事实哑变量作见证——W = ∀ℕ n, aₙ≤n 的 n → null（修复前命中 via 存在引入（M:=n））', () => {
+    const W = fa('n', 'Nat', le(aₙ, vr('n', 'Nat')));
+    expect(matchEstablished(target, [F('W', W)], stWith())).toBeNull();
+    // ℝ 量词形（canon 后的 in(n,ℕ) ⟹ aₙ≤n）与嵌套量词（∃k, ∀n, aₙ≤n）同拒——绑定器集随遍历递归累积
+    expect(matchEstablished(target, [F('W2', fa('n', 'Real', imp(inA(vr('n', 'Real'), vr('ℕ', 'RSet')), le(aₙ, vr('n', 'Nat')))))], stWith())).toBeNull();
+    expect(matchEstablished(target, [F('W3', ex('k', 'Nat', fa('n', 'Nat', le(aₙ, vr('n', 'Nat')))))], stWith())).toBeNull();
+  });
+  it('洞 A 复合项：见证 n+1 含事实内绑定变量 → null（∀ℕ n, aₙ≤n+1 的 aₙ≤n+1 代入后仍是事实自身）', () => {
+    const W = fa('n', 'Nat', le(aₙ, bin('plus', vr('n', 'Nat'), num('1'))));
+    expect(matchEstablished(target, [F('W', W)], stWith())).toBeNull();
+    // 内层绑定的变量在外层体里出现：∀k, (∀n, aₙ≤n) 形——n 在 k 的体内仍是绑定变量
+    const nested = fa('k', 'Nat', fa('n', 'Nat', le(aₙ, vr('n', 'Nat'))));
+    expect(matchEstablished(target, [F('W4', nested)], stWith())).toBeNull();
+  });
+  it('洞 A 双保险：跨事实同名捕获——n 在事实 F2 中自由（规则 8 激活的 ℕ 见证变量），被 target 的 ∀n 捕获 → null', () => {
+    // 仅靠「见证自由于来源事实」抓不到：n 自由于 F2 = aₙ≤n（账本 Nat 变量，由某 ∃ 命题激活）——
+    // ① 放行；代入 {M: n} 得 ∀n, aₙ≤n，n 被 target 内层 ∀n 捕获，与 F2 的语义（某个具体 n）无关；
+    // 池里恰有 F3 = ∀n, aₙ≤n（洞 A 的 W）时即 α-equal → 修复前命中。② 同名检查：n ∈ target.body 绑定变量 → 跳过
+    const F2 = le(aₙ, vr('n', 'Nat'));
+    const F3 = fa('n', 'Nat', le(aₙ, vr('n', 'Nat')));
+    expect(matchEstablished(target, [F('F2', F2), F('F3', F3)], stWith())).toBeNull();
+    // 对照（② 不误拒）：target 内层绑定变量是 k 不是 n，见证 n（自由）代入得 ∀k, aₙ≤n，
+    // 由事实 ∀k, aₙ≤n 承载 → 命中——n 是具体的数，∀k, aₙ≤n ⟹ ∃M ∀k, aₙ≤M 健全
+    const targetK = ex('M', 'Real', fa('k', 'Nat', le(aₙ, M)));
+    const r = matchEstablished(targetK, [F('F2', F2), F('FK', fa('k', 'Nat', le(aₙ, vr('n', 'Nat'))))], stWith());
+    expect(r).not.toBeNull();
+    expect(r!.via).toContain('存在引入（M:=n）');
+  });
+  it('保留：s.p = ∀ℕ n, aₙ≤s 的见证 s（s 自由于 s.p；n 绑定）→ 命中 via 存在引入（M:=s）（⒚ 场景）', () => {
+    const r = matchEstablished(target, [F('s.p', fa('n', 'Nat', le(aₙ, s)), 's')], stWith());
+    expect(r).not.toBeNull();
+    expect(r!.propId).toBe('s.p');
+    expect(r!.via).toContain('存在引入（M:=s）');
+  });
+  it('保留：事实 ∀n, aₙ≤M 的 M 自由（账本 Real）→ 命中 存在引入（M:=M）；target.body 绑定变量是 n 不是 M', () => {
+    const r = matchEstablished(target, [F('UB', fa('n', 'Nat', le(aₙ, M)))], stWith());
+    expect(r).not.toBeNull();
+    expect(r!.via).toContain('存在引入（M:=M）');
+    // 复合实数值项 x0+1 作见证（递归自由）：∀n, aₙ≤x0+1 → 命中
+    const r2 = matchEstablished(target, [F('U2', fa('n', 'Nat', le(aₙ, bin('plus', x0, num('1')))))], stWith());
+    expect(r2).not.toBeNull();
+    expect(r2!.via).toContain('存在引入');
+  });
+  it('保留：num 见证——∃t:Real, t∈A ← 1∈A（N1 即此）；num 无自由变量，两条守卫都不触及', () => {
+    const t = ex('t', 'Real', inA(vr('t', 'Real'), vr('A', 'RSet')));
+    const r = matchEstablished(t, [F('N1', inA(num('1'), vr('A', 'RSet')))], stWith());
+    expect(r).not.toBeNull();
+    expect(r!.via).toContain('存在引入（t:=1）');
+    // num 是闭项：即便位于事实的量词体内（∀k, aₙ≤n+1 的 1），仍是自由子项、照常入候选——
+    // 自由子项收集只剔除含绑定变量的项（n+1、n），不剔除其闭子项
+    expect(freeSubStmtTerms(fa('n', 'Nat', le(aₙ, bin('plus', vr('n', 'Nat'), num('1')))))).toEqual([aₙ, num('1')]);
+  });
+  it('规则 6 不受影响：subStmtTerms 旧行为不变（仍收哑变量），全称消去照常命中', () => {
+    // 规则 6 的候选取自 **target** 的全部子项（subStmtTerms，不带绑定器集）——本任务不改其行为
+    const W = fa('n', 'Nat', le(aₙ, vr('n', 'Nat')));
+    expect(subStmtTerms(W)).toEqual([aₙ, vr('n', 'Nat')]);
+    // 规则 6 正例（既有「规则 6 全称消去」同款）：∀t∈ℕ t≤x0 ⟹ x0≥m+1 仍命中
+    const U = fa('t', 'Nat', le(vr('t', 'Nat'), x0));
+    const q = ge(x0, bin('plus', vr('m', 'Nat'), num('1')));
+    const r = matchEstablished(q, [F('U', U)], stWith());
+    expect(r).not.toBeNull();
+    expect(r!.via).toContain('全称消去');
+  });
+});
+
 describe('背景规则 sup_least', () => {
   it('s 是上确界性质 + x 是同集上界 ⟹ s≤x', () => {
     const sBound = fa('t', 'Real', imp(inA(vr('t', 'Real'), vr('A', 'RSet')), le(vr('t', 'Real'), vr('s', 'Real'))));
@@ -113,6 +200,44 @@ describe('背景规则 sup_least', () => {
     const r = supLeastMatch(le(vr('s', 'Real'), vr('x0', 'Real')), [F('s.p', sBound, 's'), F('U', xBound, undefined)]);
     expect(r).not.toBeNull();
     expect(r!.propId).toBe('s.p');
+  });
+  // 裁决 #17 B（T3 遗留收口）：旧 boundShape 两支（成员支 / ℕ 哨兵支）对 bound 不设限——恒真式
+  // ∀t, t∈A ⟹ t≤t+1 / ∀ℕ t, t≤t+1 被提取为「上界形」（bound = t+1），与学生自由项 t+1 同名即配对 →
+  // s≤t+1 假阳性。sup_least 的语义要求 X 是实数上界（spec §6.0：M 是 A 上界 ⟹ s≤M），X 含量词变量 v
+  // 时 boundShape 所在语句对 v 逐个实例化、根本不是「同一集合以 X 为上界」。两支挂 isRealValuedBound(X, v)
+  //（T3 已有的守卫：不含 v、递归 var 的 sort ∈ VALUE_SORTS、拒 const/apply/rangeOf/interval/setComp）。
+  // 注：supLeastMatch 入口 canonQuant 把 ∀ℕ t 改写成 in(t,ℕ) ⟹ …，裸原子 ℕ 哨兵支在此入口不可达——
+  // 守卫一并挂上是为与指标形两支同口径（直接调用 boundShape 的路径将来若有，同样受护）。
+  const sV = vr('s', 'Real');
+  const tFree = vr('t', 'Real');
+  const A = vr('A', 'RSet');
+  const plus1 = (t: Term): Term => bin('plus', t, num('1'));
+  it('裁决 #17 B 成员支：∀t, t∈A ⟹ t≤t+1（恒真式）不配上界性质 → s≤t+1 null（修复前命中）', () => {
+    const spMem = fa('t', 'Real', imp(inA(tFree, A), le(tFree, sV)));                        // sup(set A) 的 s.p
+    const tautology = fa('t', 'Real', imp(inA(tFree, A), le(tFree, plus1(tFree))));
+    expect(supLeastMatch(le(sV, plus1(tFree)), [F('s.p', spMem, 's'), F('U', tautology)])).toBeNull();
+    // 同款：结论首参是 v、bound 是 v 本身（t≤t）或 v 的另一算术式（2·t）→ 都不是上界
+    expect(supLeastMatch(le(sV, tFree), [F('s.p', spMem, 's'), F('U2', fa('t', 'Real', imp(inA(tFree, A), le(tFree, tFree))))])).toBeNull();
+    expect(supLeastMatch(le(sV, bin('times', tFree, num('2'))), [F('s.p', spMem, 's'), F('U3', fa('t', 'Real', imp(inA(tFree, A), le(tFree, bin('times', tFree, num('2'))))))])).toBeNull();
+  });
+  it('裁决 #17 B ℕ 支（canon 后走成员支，集键 ℕ）：∀ℕ t, t≤s + ∀ℕ t, t≤t+1 → s≤t+1 null（修复前命中）', () => {
+    const spNat = fa('t', 'Nat', le(vr('t', 'Nat'), sV));
+    const tautology = fa('t', 'Nat', le(vr('t', 'Nat'), plus1(vr('t', 'Nat'))));
+    expect(supLeastMatch(le(sV, plus1(tFree)), [F('s.p', spNat, 's'), F('U', tautology)])).toBeNull();
+  });
+  it('裁决 #17 B 保留：∀t, t∈A ⟹ t≤y（y 自由 Real 账本变量）仍是合法上界命题 → s≤y 命中；复合实值 t 的上界 y+1 同', () => {
+    const y = vr('y', 'Real');
+    const spMem = fa('t', 'Real', imp(inA(tFree, A), le(tFree, sV)));
+    const yBound = fa('t', 'Real', imp(inA(tFree, A), le(tFree, y)));
+    const r = supLeastMatch(le(sV, y), [F('s.p', spMem, 's'), F('U', yBound)]);
+    expect(r).not.toBeNull();
+    expect(r!.propId).toBe('s.p');
+    const r2 = supLeastMatch(le(sV, plus1(y)), [F('s.p', spMem, 's'), F('U2', fa('t', 'Real', imp(inA(tFree, A), le(tFree, plus1(y)))))]);
+    expect(r2).not.toBeNull();
+    // 走查例 1 的 s.p（∀ℝ t, t∈ℕ ⟹ t≤s，Real 量词不归一）+ U（t≤x0）仍配对
+    const spN = fa('t', 'Real', imp(inA(tFree, vr('ℕ', 'RSet')), le(tFree, sV)));
+    const uN = fa('t', 'Real', imp(inA(tFree, vr('ℕ', 'RSet')), le(tFree, vr('x0', 'Real'))));
+    expect(supLeastMatch(le(sV, vr('x0', 'Real')), [F('s.p', spN, 's'), F('U', uN)])).not.toBeNull();
   });
 });
 

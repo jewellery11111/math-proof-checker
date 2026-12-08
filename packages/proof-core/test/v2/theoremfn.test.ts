@@ -468,6 +468,36 @@ describe('applyTheoremFn 四道关卡', () => {
     expect(r.feedback[0]!.code).toBe('E2_PRECONDITION_MISSING');
     expect(r.feedback[0]!.message).toContain('第 1 条');
   });
+
+  // ── 裁决 #17：规则 7 见证须为被匹配事实的自由子项 + 同名防捕获（审查者在 HEAD 42e20be 核实的同根第二洞）──
+  // #16 的实数值守卫挡住了 Seq 项 aₙ₊₁，但 W = ∀ℕ n, aₙ≤n 的子项 n 是 Nat 排序（∈ 值排序，**过 #16 守卫**）。
+  // 修复前：规则 7 取 n 作 ∃ℝ M 的见证，代入 ∃M, ∀ℕ n, aₙ≤M 得 ∀n, aₙ≤n＝W 自身（subst 只查 map 键遮蔽、
+  // alphaTerm 按名比对，哑变量 n 被 target 的内层 ∀n 捕获）→ via「存在引入（M:=n）」。数学上 ∀n, aₙ≤n
+  // 不蕴含有界（aₙ=n−1：W 真、无上界）——「给了一条逐项的平凡上界 + 单调」就宣称收敛。
+  // 守卫：见证须为事实的**自由**子项（事实内绑定的哑变量不入候选）+ 见证自由变量不与 target.body 内层
+  // 绑定变量同名。函数级钉见 audit.test「规则 7 见证自由性」。
+  /** seq aₙ + W = ∀ℕ n, aₙ≤n（蓝）+ MB = ∀ℕ n, aₙ≤aₙ₊₁（蓝）——不给任何一致上界命题 */
+  function dummyWitnessScenario(fns: string[]) {
+    let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: fns });
+    st = applyConstruct(st, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st;
+    st = applyDecl(st, 'W', [], fa('n', 'Nat', le(aₙ, vr('n', 'Nat')))).state ?? st;
+    st = setColor(st, 'W', 'blue');
+    st = applyDecl(st, 'MB', [], fa('n', 'Nat', le(aₙ, aNext))).state ?? st;
+    st = setColor(st, 'MB', 'blue');
+    return st;
+  }
+  it('㊳ 裁决 #17：W = ∀ℕ n, aₙ≤n（蓝，哑变量 n 过 #16 排序守卫）+ MB → mono_bounded E2 第 1 条（修复前 ok：n 被 ∀n 捕获成 W 自身）', () => {
+    const r = applyTheoremFn(dummyWitnessScenario(['mono_bounded']), noAuditor, 'mono_bounded', ['aₙ'], 'L', ['W', 'MB']);
+    expect(r.ok).toBe(false);
+    expect(r.feedback[0]!.code).toBe('E2_PRECONDITION_MISSING');
+    expect(r.feedback[0]!.message).toContain('第 1 条');
+  });
+  it('㊴ 裁决 #17：同场景 W + MB → sup(seq aₙ) E2 第 1 条（有上界条件不得由逐项平凡上界顶替）', () => {
+    const r = applyTheoremFn(dummyWitnessScenario(['sup']), noAuditor, 'sup', ['seq aₙ'], 's', ['W', 'MB']);
+    expect(r.ok).toBe(false);
+    expect(r.feedback[0]!.code).toBe('E2_PRECONDITION_MISSING');
+    expect(r.feedback[0]!.message).toContain('第 1 条');
+  });
 });
 
 describe('applyJudgedFn 判定型', () => {
