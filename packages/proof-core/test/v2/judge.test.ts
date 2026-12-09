@@ -290,3 +290,49 @@ describe('裁决 #17 B：恒真式上界形不配 sup_least（账级）', () => 
     expect(r.state!.props['Q2']!.color).toBe('blue');
   });
 });
+
+// 裁决 #21（终审 I1b，账级）：规则 6 候选卫生——候选的自由变量不得与**事实体**的绑定器撞名（#18 的对偶）。
+// 修复前：F = ∀ℝ v, ∃ℝ y, v<y（真）⟹ Q = ∃ℝ y, y<y（假）经结构通道「全称消去（v:=y）」通过——规则 6 取 target
+// 自己的绑定变量 y 实例化 v，y 被事实体的 ∃y 捕获，得 ∃y, y<y ＝ Q 自身；judge 把假命题 Q 染蓝。
+// 现实可达性低（须恰写「对角实例」形的假存在命题；可判定域内的假前提还会被 SAT 预检拦住），但修法极小。
+// 修复后结构不中 → CAD：真前提 ⟹ 假结论 fails → E5_AUDIT_FAILED、不记边。函数级钉见 audit.test「规则 6 候选卫生」。
+describe('裁决 #21：规则 6 候选卫生（账级）', () => {
+  // 独立 env：模块级 ENV 含 y（量词变量不得与账本变量撞名），本组公式只用 v/y 两个绑定变量与账本变量 x
+  const env: Record<string, Sort> = { x: 'Real' };
+  const PQ = (text: string): PropEntry['formula'] => {
+    const r = parseFormula(text, env);
+    if (!r.ok) throw new Error(`${text}: ${r.reason}`);
+    return r.value.formula;
+  };
+  function mkFQ(): LedgerState {
+    let st = mkLedger();
+    st = applyConstruct(st, { name: 'x', sort: 'Real', kind: 'new' }).state ?? st;
+    st = declareProp(st, { id: 'F', params: [], formula: PQ('∀ℝ v, ∃ℝ y, v<y'), color: 'blue', badge: null, source: 'declared' });
+    st = declareProp(st, { id: 'Q', params: [], formula: PQ('∃ℝ y, y<y'), color: 'gray', badge: null, source: 'declared' });
+    return st;
+  }
+  it('⒞ F = ∀ℝ v, ∃ℝ y, v<y（蓝）⟹ Q = ∃ℝ y, y<y → E5_AUDIT_FAILED、不记边（修复前 ok：结构通道捕获命中、Q 染蓝）', () => {
+    const st = mkFQ();
+    // 键协议 v2：ctx = establishedFacts([F])（canon 后——Real 量词不归一，即原形）‖ ps = [F] ⟹ Q（canon 后＝原形）
+    const kf = stmtKey(PQ('∀ℝ v, ∃ℝ y, v<y'));
+    const kq = stmtKey(PQ('∃ℝ y, y<y'));
+    const au = tableAuditor({ [`${kf} ‖ ${kf} ⟹ ${kq}`]: { verdict: 'fails', counterexample: { assignments: { y: '1' } } } });
+    const r = judge(st, au, ['F'], 'Q');
+    expect(r.ok).toBe(false);
+    expect(r.feedback[0]!.code).toBe('E5_AUDIT_FAILED');
+    expect(r.state).toBeNull();
+    expect(st.edges.length).toBe(0);
+    // 结构通道确已关闭（不依赖 CAD 判定）：桩审计器（恒 unknown）下同样拒绝——E5_NOT_AUDITABLE
+    const r0 = judge(st, noAuditor, ['F'], 'Q');
+    expect(r0.ok).toBe(false);
+    expect(r0.feedback[0]!.code).toBe('E5_NOT_AUDITABLE');
+  });
+  it('⒟ 对照保留：同一 F ⟹ Q′ = ∃ℝ y, x<y（Real 候选 x 实例化 v）→ 结构通道「全称消去」命中，Q′ 蓝', () => {
+    let st = mkFQ();
+    st = declareProp(st, { id: 'Q2', params: [], formula: PQ('∃ℝ y, x<y'), color: 'gray', badge: null, source: 'declared' });
+    const r = judge(st, noAuditor, ['F'], 'Q2');
+    expect(r.ok).toBe(true);
+    expect(r.usedPropIds).toContain('F');
+    expect(r.state!.props['Q2']!.color).toBe('blue');
+  });
+});

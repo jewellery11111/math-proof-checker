@@ -1,6 +1,6 @@
 // 结构一致工具箱（spec §6.0）：§2 六条 + 规则 7/8 + 背景规则 sup_least / seq_nonempty
 import type { Stmt, Term } from '../types';
-import { alphaEqualSym, alphaTermEqual, substStmt, normalizeStmt, freeTermVars } from '../matcher';
+import { alphaEqualSym, alphaTermEqual, substStmt, normalizeStmt, freeTermVars, freeStmtVars } from '../matcher';
 import { vr } from '../statement';
 import type { LedgerState } from './types';
 import type { Sort } from '../types';
@@ -72,7 +72,8 @@ export function subStmtTerms(s: Stmt): Term[] {
  * alphaTerm 按名比对，哑变量被 target 的内层 ∀n 捕获）→ 「存在引入（M:=n）」；而 W 不蕴含有界（aₙ=n−1 反例）。
  * setComp 的 v 是项内绑定器：freeTermVars 已排除它，故 setComp 项按其真自由变量判定。
  * 规则 6 的候选（cands = subStmtTerms(target)）**仍用旧函数**——那里候选是 target 的子项、被代进事实的
- * 量词位置，含哑变量是合法的（走查例 1 步骤 9 的 m 即靶命题内层 ∃ 的见证）。
+ * 量词位置，含哑变量是合法的（走查例 1 步骤 9 的 m 即靶命题内层 ∃ 的见证）；规则 6 自裁决 #21 起在比较循环内
+ * 另挂两道候选卫生守卫（实数值项 + 不与事实体绑定器撞名），见 matchEstablished 规则 6 注释。
  */
 export function freeSubStmtTerms(s: Stmt): Term[] {
   const acc: Term[] = [];
@@ -239,7 +240,23 @@ export function matchEstablished(target: Stmt, facts: EstablishedFact[], st: Led
   for (const f of facts) {
     if (f.stmt.kind !== 'forall') continue;
     const v = f.stmt.var;
+    // 裁决 #21（规则 6 候选卫生——#16/#18 在规则 6 一侧的对偶；终审 I1）：候选 t 是 **target 的子项**，被代进事实的
+    // 量词位置。此前不查排序也不查撞名，两洞（先于本分支，BASE 3645a68 均已复现）：
+    // (a) 候选须为**实数值项**（isRealValuedWitness，与规则 7 的 #16 守卫同一判据）：FA = (ℝ M) ∀ℕ n, aₙ≤M 的断言闭包
+    //     ∀M∀n. aₙ≤M 对每个 M 都成立——假命题（提案 #12「M 当形参」）；以 Seq 排序项 aₙ₊₁ 实例化 M 得 ∀n, aₙ≤aₙ₊₁，
+    //     正是 mono_bounded 条件②——没写单调性也拿到 lim(aₙ)=L（黄前提可入池，裁决 #8）。
+    // (b) 候选的自由变量不得与**事实体**的绑定器撞名（binderNames，#18 事实侧检查的对偶）：subst 对量词体只查代入表
+    //     键遮蔽、不改名，候选里名为 y 的变量落进事实体的 ∃y 辖域即被捕获——∀ℝ v, ∃ℝ y, v<y 以 target 自己的绑定
+    //     变量 y 实例化 v 得 ∃y, y<y ＝ target 自身，假命题被「推出」（judge 染绿）。
+    //     **前置「v 在事实体内自由出现」不可省**：v 不在体内出现时代入恒等、无捕获；不带前置会误杀空洞全称的合法
+    //     承载（theoremfn.test ⑩⑪㉜：F1 = ∀k, aₙ∈ℕ ⟹ ∀n, … 的 k 不在体内，候选 n 恰与 F1 内层 ∀n 撞名）。
+    // 不换成 freeSubStmtTerms(target)：候选含 target 的绑定变量是合法的（走查例 1 步骤 9 的 m 是 target 内层 ∃ 的见证；
+    // 「∀v.B(v) ⊢ ∃d.B(d)」是合法推理形）——守卫只拦非实数值项与按名捕获。
+    const fb6 = new Set<string>();
+    if (freeStmtVars(f.stmt.body).includes(v)) binderNames(f.stmt.body, fb6);
     for (const t of cands) {
+      if (fb6.size > 0 && freeTermVars(t).some((w) => fb6.has(w))) continue;   // (b) #18 的对偶
+      if (!isRealValuedWitness(t)) continue;                                     // (a) #16 的对偶
       let inst = substStmt(f.stmt.body, { [v]: t });
       if (inst.kind === 'implies') {
         const g = inst.antecedent;
@@ -336,7 +353,7 @@ const VALUE_SORTS: ReadonlySet<Sort> = new Set(['Real', 'RealPos', 'Rat', 'RatPo
  * num 通过；var 交 varOk 判定；abs/binop/pow（含指数）递归；const/apply/rangeOf/interval/setComp 非实数值项 → 拒。
  * 两个调用方只差 varOk：
  * - isRealValuedBound（boundShape 四支的 bound 守卫，Ruling P5 + 裁决 #17）：另拒量词变量 v 本身；
- * - isRealValuedWitness（matchEstablished 规则 7 的见证守卫，裁决 #16）：只查排序。
+ * - isRealValuedWitness（matchEstablished 规则 7 的见证守卫，裁决 #16；规则 6 的候选守卫，裁决 #21）：只查排序。
  */
 function isRealValuedTerm(x: Term, varOk: (y: Extract<Term, { kind: 'var' }>) => boolean): boolean {
   switch (x.kind) {
@@ -355,10 +372,12 @@ function isRealValuedBound(x: Term, v: string): boolean {
 }
 
 /**
- * 规则 7 见证用：见证 t 须为实数值项（裁决 #16）。不加 isRealValuedBound 的「≠ 量词变量」检查——
- * 规则 7 的 v 是 **target** 的绑定变量；见证是否为「具体项」不取决于它与 v 是否同名，而取决于它是否
- * 自由于来源事实（裁决 #17，由 freeSubStmtTerms + 同名检查把关）：事实里自由的同名变量 M 作见证健全
- *（恒等代入），事实内绑定的 M 则在 freeSubStmtTerms 处即被剔除。
+ * 规则 7 见证用（裁决 #16）／规则 6 候选用（裁决 #21，#16 的对偶）：项 t 须为实数值项。
+ * 规则 7 不加 isRealValuedBound 的「≠ 量词变量」检查——规则 7 的 v 是 **target** 的绑定变量；见证是否为
+ *「具体项」不取决于它与 v 是否同名，而取决于它是否自由于来源事实（裁决 #17，由 freeSubStmtTerms +
+ * 同名检查把关）：事实里自由的同名变量 M 作见证健全（恒等代入），事实内绑定的 M 则在 freeSubStmtTerms
+ * 处即被剔除。规则 6 同理不查「≠ 事实的量词变量 v」：候选若是 target 里自由的同名变量，代入 {v: v} 是
+ * 恒等代入；候选是否合法由「实数值」与「不与事实体绑定器撞名」两道守卫把关（matchEstablished 规则 6 注释）。
  */
 function isRealValuedWitness(t: Term): boolean {
   return isRealValuedTerm(t, (y) => VALUE_SORTS.has(y.sort));
@@ -518,6 +537,14 @@ function rewriteStrict(s: Stmt, positive: boolean, nextSite: () => boolean): Stm
   }
 }
 
+/**
+ * 条件变体生成（机制与数学依据见上方 STRICT_OF 前的说明）。**仅前提关调用，勿入 judge**：唯一调用方是
+ * theoremfn.ts 的函数型步骤③与判定型前提侧；判断语句、矛盾语句、反证、证毕一律不得调用——那里 < 与 ≤
+ * 的区分是本质的（negationPair 互否判定、sup_least 只认 le）。
+ *
+ * @internal 本函数经 `export * from './audit'` 出现在包 API 面上，但不是给外部或其它判定入口用的公共
+ * 接口（终审 M5）；包外调用一律视为误用。
+ */
 export function relaxVariants(stmt: Stmt): Stmt[] {
   const sites: Stmt[] = [];
   collectRelaxSites(stmt, true, sites);

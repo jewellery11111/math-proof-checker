@@ -231,6 +231,101 @@ describe('规则 7 见证自由性（裁决 #17：见证须为被匹配事实的
   });
 });
 
+describe('规则 6 候选卫生（裁决 #21：候选须为实数值项 + 不与事实体绑定器撞名——#16/#18 的对偶）', () => {
+  // 手推：规则 6 让事实 ∀v, B(v) 由 **target 的子项** t 实例化（B[v:=t] 与 target 结构一致即命中）。
+  // 此前候选 = subStmtTerms(target) 不查排序也不查撞名，两洞（终审在 HEAD a9d831b 复现，BASE 3645a68 均已存在）：
+  // (a) 「M 当形参」的假命题承载单调条件：FA = (ℝ M) ∀ℕ n, aₙ≤M 的断言闭包 ∀M∀n. aₙ≤M（对每个 M 都成立——假，
+  //     即提案 #12），以 Seq 排序项 aₙ₊₁ 实例化 M 得 ∀n, aₙ≤aₙ₊₁，正是 mono_bounded 条件②。这是 #16
+  //     「实例/见证须为实数值项」在规则 6 一侧的缺口。
+  // (b) 哑变量捕获：事实体内有与候选自由变量同名的绑定器时，subst 只查代入表键遮蔽——∀ℝ v, ∃ℝ y, v<y 以
+  //     target 自己的绑定变量 y 实例化 v 得 ∃y, y<y ＝ target 自身，假命题被「推出」。这是 #18（事实侧按名捕获）的对偶。
+  // 守卫：(a) 候选过 isRealValuedWitness；(b) v 在事实体内**自由出现**时，候选自由变量 ∩ binderNames(事实体) ≠ ∅ → 跳过。
+  // (b) 必须带「v 在体内自由出现」前置：v 不在体内出现时代入恒等、无捕获；不带前置会误杀下方「空洞全称」合法承载
+  //（theoremfn.test ⑩⑪㉜：F1 的 k 不在体内，候选 n 恰与 F1 内层 ∀n 撞名）。账级钉见 judge.test ⒞ / theoremfn.test ㊹。
+  const aₙ = vr('aₙ', 'Seq');
+  const succ = vr('aₙ₊₁', 'Seq');
+  const M = vr('M', 'Real');
+  const x0 = vr('x0', 'Real');
+  const s = vr('s', 'Real');
+  const ℕ = vr('ℕ', 'RSet');
+  const nR = vr('n', 'Real');
+  const yR = vr('y', 'Real');
+  const vR = vr('v', 'Real');
+  const stWith = (): ReturnType<typeof mkLedger> => {
+    let st = mkLedger();
+    for (const v of [['aₙ', 'Seq'], ['x0', 'Real'], ['s', 'Real'], ['M', 'Real'], ['m', 'Nat']] as Array<[string, Sort]>) {
+      st = declareVar(st, { name: v[0], sort: v[1], active: true, props: [] });
+    }
+    return st;
+  };
+  const guard = inA(nR, ℕ);
+  /** canon 后的指标形单调条件 ∀n∈ℝ, n∈ℕ ⟹ aₙ≤aₙ₊₁（mono_bounded 条件②；≤/< 对应 relaxVariants 两变体） */
+  const mono = (rel: typeof le | typeof lt): Stmt => fa('n', 'Real', imp(guard, rel(aₙ, succ)));
+  it('洞 (a)：FA = ∀M, ∀n, n∈ℕ ⟹ aₙ≤M（(ℝ M) ∀ℕ n, aₙ≤M 的断言闭包 canon 形，假命题）⊢ 单调条件 → null（修复前命中 via 全称消去（M:=aₙ₊₁））', () => {
+    const FA = fa('M', 'Real', fa('n', 'Real', imp(guard, le(aₙ, M))));
+    expect(matchEstablished(mono(le), [F('FA', FA)], stWith())).toBeNull();
+    expect(matchEstablished(mono(lt), [F('FA', FA)], stWith())).toBeNull();
+    // 对照（守卫只拒非实数值候选，不误拒实数值候选）：同一 FA 对 ∀n, n∈ℕ ⟹ aₙ≤x0 仍命中（M:=x0，Real 变量；
+    // FA 蕴含它——假命题蕴含一切，这条命中本身健全；健全性由前提侧 SAT 防护与前提关「所给命题」语义负责）
+    const r = matchEstablished(fa('n', 'Real', imp(guard, le(aₙ, x0))), [F('FA', FA)], stWith());
+    expect(r).not.toBeNull();
+    expect(r!.via).toContain('全称消去（M:=x0）');
+  });
+  it('洞 (b)：∀ℝ v, ∃ℝ y, v<y ⊢ ∃ℝ y, y<y → null（修复前命中 via 全称消去（v:=y）：y 被事实体的 ∃y 捕获）；≤ 版同拒', () => {
+    const fact = fa('v', 'Real', ex('y', 'Real', lt(vR, yR)));
+    expect(matchEstablished(ex('y', 'Real', lt(yR, yR)), [F('F', fact)], stWith())).toBeNull();
+    const factLe = fa('v', 'Real', ex('y', 'Real', le(vR, yR)));
+    // 架构指南 §十一 原示例（≤ 版）：结论 y≤y 为真，展示不出洞，但命中同样来自按名捕获而非事实语义
+    expect(matchEstablished(ex('y', 'Real', le(yR, yR)), [F('F', factLe)], stWith())).toBeNull();
+    // 复合候选 y+1（自由变量 y 撞事实体绑定器）同拒：∀v, ∃y, y<v 以 y+1 实例化 v 得 ∃y, y<y+1 ＝ target
+    //（修复前命中「全称消去（v:=(y+1)）」——代入后候选里的自由 y 落进了事实体的 ∃y 辖域）
+    const compound = fa('v', 'Real', ex('y', 'Real', lt(yR, vR)));
+    const targetC = ex('y', 'Real', lt(yR, bin('plus', yR, num('1'))));
+    expect(matchEstablished(targetC, [F('F', compound)], stWith())).toBeNull();
+    // 对照（守卫按名、不误伤）：事实体绑定器换名 ∃z 后，同一 target 的候选 x0（Real）不撞名——
+    // ∀v, ∃z, v<z ⊢ ∃y, x0<y 由 x0 实例化 v 命中
+    const renamed = fa('v', 'Real', ex('z', 'Real', lt(vR, vr('z', 'Real'))));
+    const r = matchEstablished(ex('y', 'Real', lt(x0, yR)), [F('F', renamed)], stWith());
+    expect(r).not.toBeNull();
+    expect(r!.via).toContain('全称消去（v:=x0）');
+  });
+  it('保留：Real 候选实例化仍命中——∀ℝ v, ∃ℝ y, v<y ⊢ ∃ℝ y, x0<y（v:=x0）；复合实数值项 x0+1 同（递归）；num 候选同（走查例 1 步骤 9 的 b:=1）', () => {
+    const fact = fa('v', 'Real', ex('y', 'Real', lt(vR, yR)));
+    const r = matchEstablished(ex('y', 'Real', lt(x0, yR)), [F('F', fact)], stWith());
+    expect(r).not.toBeNull();
+    expect(r!.propId).toBe('F');
+    expect(r!.via).toContain('全称消去（v:=x0）');
+    const r2 = matchEstablished(ex('y', 'Real', lt(bin('plus', x0, num('1')), yR)), [F('F', fact)], stWith());
+    expect(r2).not.toBeNull();
+    expect(r2!.via).toContain('全称消去（v:=(x0+1)）');
+    // 走查例 1 步骤 9 同形（set ℕ 分支的 s.r，canon 后）：∀b, b>0 ⟹ ∃t, t∈ℕ ∩ t>s-b ⊢ ∃t, t∈ℕ ∩ t>s-1，
+    // 候选 1 是 num（过实数值守卫），守卫 1>0 数值平凡真；候选 t 撞事实体绑定器 t（(b)）但不影响——命中靠 1
+    const b = vr('b', 'Real');
+    const t = vr('t', 'Real');
+    const sr = fa('b', 'Real', imp(gt(b, num('0')), ex('t', 'Real', andS(inA(t, ℕ), gt(t, bin('minus', s, b))))));
+    const m1 = ex('t', 'Real', andS(inA(t, ℕ), gt(t, bin('minus', s, num('1')))));
+    const r3 = matchEstablished(m1, [F('s.r', sr)], stWith());
+    expect(r3).not.toBeNull();
+    expect(r3!.via).toContain('全称消去（b:=1）');
+    // 走查例 1 步骤 11 同形：s.p = ∀t, t∈ℕ ⟹ t≤s ⊢ m+1≤s（Nat 变量 m 的后继闭包 m+1 过 ℕ 守卫）
+    const sp = fa('t', 'Real', imp(inA(t, ℕ), le(t, s)));
+    const r4 = matchEstablished(le(bin('plus', vr('m', 'Nat'), num('1')), s), [F('s.p', sp)], stWith());
+    expect(r4).not.toBeNull();
+    expect(r4!.via).toContain('全称消去（t:=(m+1)）');
+  });
+  it('保留：(b) 的前置「v 在体内自由出现」——F1 = ∀k, aₙ∈ℕ ⟹ ∀n, n∈ℕ ⟹ aₙ≤aₙ₊₁（k 不在体内）+ F2 = aₙ∈ℕ ⊢ 单调条件仍命中（k:=n；⑩⑪㉜ 的拼合兜底）', () => {
+    // 不带前置时：binderNames(F1 体) = {n}，候选 n（target 的绑定变量，Real）被 (b) 拦下，其余候选全非实数值 → 永不命中
+    const F2 = inA(aₙ, ℕ);
+    for (const rel of [le, lt] as const) {
+      const F1 = fa('k', 'Real', imp(inA(aₙ, ℕ), fa('n', 'Real', imp(guard, rel(aₙ, succ)))));   // ≤ / 严格 <（㉜）
+      const r = matchEstablished(mono(rel), [F('F1', F1), F('F2', F2)], stWith());
+      expect(r, rel === le ? '≤' : '<').not.toBeNull();
+      expect(r!.propId).toBe('F1');
+      expect(r!.via).toContain('全称消去（k:=n）');
+    }
+  });
+});
+
 describe('背景规则 sup_least', () => {
   it('s 是上确界性质 + x 是同集上界 ⟹ s≤x', () => {
     const sBound = fa('t', 'Real', imp(inA(vr('t', 'Real'), vr('A', 'RSet')), le(vr('t', 'Real'), vr('s', 'Real'))));

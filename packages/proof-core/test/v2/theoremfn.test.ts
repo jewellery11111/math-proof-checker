@@ -569,6 +569,46 @@ describe('applyTheoremFn 四道关卡', () => {
     expect(r.state!.props['s.r']!.color).toBe('blue');
     expect(r.state!.vars['s']!.active).toBe(true);
   });
+
+  // ── 裁决 #21：规则 6 候选卫生（终审 I1；#16/#18 在规则 6 一侧的对偶）──
+  // 修复前（终审在 HEAD a9d831b 探针 P3 实证）：seq aₙ + B（有界，蓝）+ FA = (ℝ M) ∀ℕ n, aₙ≤M → mono_bounded **ok 且
+  // L.r 染色**，条件②（∀n, aₙ≤aₙ₊₁）via「全称消去（M:=aₙ₊₁）」。FA 的 M 是形参（不带 *），断言闭包 ∀M∀n. aₙ≤M 对每个
+  // M 都成立——假命题（提案 #12「M 当形参」）；规则 6 取 **target 的 Seq 排序项 aₙ₊₁** 实例化 M 得 ∀n, aₙ≤aₙ₊₁，正是
+  // 单调条件本身。FA 对条件①/sup 仍 E2（㉝ 同款钉有效），换到条件②却被当单调性用——学生没写单调性也拿到 lim(aₙ)=L。
+  // 语句对 FA 只能给黄（Seq 不进 CAD），黄前提可照常入池（裁决 #8）。函数级钉见 audit.test「规则 6 候选卫生」。
+  it('㊹ 裁决 #21：[B, FA = (ℝ M) ∀ℕ n, aₙ≤M]（M 当形参＝假命题；黄/蓝皆然、前提顺序无关）→ mono_bounded E2 第 2 条（修复前 ok：aₙ₊₁ 实例化 M 顶替单调条件）', () => {
+    for (const color of ['yellow', 'blue'] as const) {
+      let st = seqScenario('mono_bounded', ex('M', 'Real', fa('n', 'Nat', le(aₙ, M))));   // B：有上界，蓝
+      st = setColor(st, 'B', 'blue');
+      st = declText(st, 'FA', '(ℝ M) ∀ℕ n, aₙ≤M');   // 形参 M（无 *）：断言闭包 ∀M, ∀ℕ n, aₙ≤M
+      st = setColor(st, 'FA', color);
+      for (const premises of [['B', 'FA'], ['FA', 'B']]) {
+        const r = applyTheoremFn(st, noAuditor, 'mono_bounded', ['aₙ'], 'L', premises);
+        expect(r.ok, `${color} [${premises.join(',')}]`).toBe(false);
+        expect(r.feedback[0]!.code).toBe('E2_PRECONDITION_MISSING');
+        expect(r.feedback[0]!.message).toContain('第 2 条');
+      }
+    }
+  });
+
+  // ── #13 下标族死角对照钉（终审 I3；用户指南 4.5 末段同步说明）──
+  // 裁决 #13 起同基名异指标 aₘ/aₖ/… 只要基名 aₙ 在账本即可解析，但引擎把下标名当不透明符号——除 cauchy 模板里的
+  // aₘ 外，条件模板、boundShape 集键、α 比较都不认它。教科书常换指标字母，学生写 ∃ℝ M, ∀ℕ k, aₖ≤M 声明通过、
+  // 随后 sup 报 E2 第 1 条且无指标字母提示（BASE 上同一句在声明时即报「未知变量 aₖ」）。方向保守（不误判），
+  // 本分支只做文档 + 钉：不放宽后继规则（aₖ₊₁ 仍报未知变量）、不做基名归一（语义层另案）。
+  it('㊺ #13 对照：lem B = ∃ℝ M, ∀ℕ k, aₖ≤M（aₖ 按基名 aₙ 放行，声明通过）→ sup(seq aₙ) E2 第 1 条；对照：指标写账本字母 n 即 ok', () => {
+    let st = mkLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: ['sup'] });
+    st = applyConstruct(st, { name: 'aₙ', sort: 'Seq', kind: 'new' }).state ?? st;
+    st = declText(st, 'B', '∃ℝ M, ∀ℕ k, aₖ≤M');
+    st = setColor(st, 'B', 'blue');
+    const r = applyTheoremFn(st, noAuditor, 'sup', ['seq aₙ'], 's', ['B']);
+    expect(r.ok).toBe(false);
+    expect(r.feedback[0]!.code).toBe('E2_PRECONDITION_MISSING');
+    expect(r.feedback[0]!.message).toContain('第 1 条');
+    // 对照：同一命题把指标写成账本指标字母 n（aₙ）→ 命中——失配只来自指标字母（集键 aₖ ≠ aₙ）
+    const ok = applyTheoremFn(seqScenario('sup', ex('M', 'Real', fa('n', 'Nat', le(aₙ, M)))), noAuditor, 'sup', ['seq aₙ'], 's', ['B']);
+    expect(ok.ok).toBe(true);
+  });
 });
 
 describe('applyJudgedFn 判定型', () => {
