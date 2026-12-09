@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { gt, vr, num, fa, ex, le, andS } from '../../src/statement';
 import { mkLedger, noAuditor } from './helpers';
 import { tableAuditor } from '../../src/v2/auditor';
+import { parseDeclStep } from '../../src/v2/statements';
 import { applyDecl } from '../../src/v2/decl';
 import { abortBranch, closeBranchWith } from '../../src/v2/ledger';
 import { applyTranslate, applyRefute } from '../../src/v2/refute';
@@ -138,5 +139,36 @@ describe('applyRefute 反证', () => {
     const r = applyRefute(st, noAuditor, 'T', 'SZ');
     expect(r.ok).toBe(false);
     expect(r.feedback[0]!.code).toBe('E6_REFUTE_NOT_NEGATION');
+  });
+  // 裁决 #20：带界量词的 ∃ 合取化——反设检查走学生文本（parseDeclStep），钉机械否定对合取形的正确性。
+  // 修复前 `∃ℝ x>0, x**2=2` 解析为前件形 exists x, x>0 ⟹ x²=2（恒真式），其经典否定是 ∀x, x>0 ∩ x²≠2，
+  // 学生写下的正确反设 ∀x, x≤0 ∪ x²≠2 被判「不是否定」而拒。
+  it('裁决 #20：T = ∃ℝ x>0, x**2=2 的经典否定是 ∀ℝ x, x≤0 ∪ x**2≠2（¬∃x, x>0 ∩ x²=2 = ∀x, x≤0 ∨ x²≠2）→ 通过', () => {
+    const emptyCfg = { conditionGroups: [], conclusionGroups: [], allowedTheoremFns: [] };
+    const declText = (text: string) => {
+      const d = parseDeclStep(text, {});
+      expect(d.ok, `${text}: ${d.ok ? '' : d.reason}`).toBe(true);
+      return d.ok ? d.value : null;
+    };
+    const t = declText('lem T = ∃ℝ x>0, x**2=2');
+    const s = declText('lem S = ∀ℝ x, x≤0 ∪ x**2≠2');
+    if (t === null || s === null) return;
+    let st = mkLedger(emptyCfg);
+    st = applyDecl(st, 'T', t.params, t.formula).state ?? st;
+    st = applyDecl(st, 'S', s.params, s.formula).state ?? st;
+    const r = applyRefute(st, noAuditor, 'T', 'S');
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.state!.props['S']!.color).toBe('blue');
+    expect(r.state!.refutationTarget).toBe('T');
+    // 对照：旧前件形的否定写法 ∀x, x>0 ∩ x²≠2 不是 T 的否定（它断言一切 x>0——比 ¬T 强）
+    const w = declText('lem W = ∀ℝ x, x>0 ∩ x**2≠2');
+    if (w === null) return;
+    let st2 = mkLedger(emptyCfg);
+    st2 = applyDecl(st2, 'T', t.params, t.formula).state ?? st2;
+    st2 = applyDecl(st2, 'W', w.params, w.formula).state ?? st2;
+    const r2 = applyRefute(st2, noAuditor, 'T', 'W');
+    expect(r2.ok).toBe(false);
+    expect(r2.feedback[0]!.code).toBe('E6_REFUTE_NOT_NEGATION');
   });
 });

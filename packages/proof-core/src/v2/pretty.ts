@@ -106,20 +106,31 @@ function boundGuard(g: Stmt, v: string): Extract<Stmt, { kind: 'atom' }> | null 
 
 /**
  * 可折叠 binder（R1/R3）：识别不出返回 null，调用方保持 `∈排序` 的原样渲染（保守——只认严格形状）。
- * - R1：∀/∃ v:Real, rel(v,rhs) ⟹ X → `∀v>0, X`（关系符原样保留；解析层对 `∀ℝ b>0, X` 即产此形，
- *   ∀ 与 ∃ 同款）。只认 Real 排序：`∀ℕ n>0` 并入会丢域信息。
+ * - R1：界条件 rel(v,rhs) 并入 binder（关系符原样保留），**按量词分流**（裁决 #20，与解析层 parse.ts
+ *   quantified 带界分支的两形一致——#12 对 x∈S binder 的同款）：
+ *   ∀ v:Real, rel(v,rhs) ⟹ X → `∀v>0, X`（前件形——全称弱化；解析层对 `∀ℝ b>0, X` 即产此形）；
+ *   ∃ v:Real, rel(v,rhs) ∩ X → `∃v>0, X`（合取形——存在强化；and 恰两支、至少一支是界条件，取首支；
+ *   解析层对 `∃ℝ ε>0, X` 自裁决 #20 起产此形）。
+ *   **∃ 的 implies 形不折**：`∃v, rel(v,rhs) ⟹ X` 是恒真式（取 v 使前件假即真），与 `∃v>0, X` 语义不同——
+ *   折回去会把空洞真式显示成有内容的命题（T5 曾按「忠实回显旧解析产物」折过，随 #20 收回）。
+ *   只认 Real 排序：`∀ℕ n>0` 并入会丢域信息。
  * - R3：∀v, v∈S ⟹ P → `∀v∈S, P`（解析层 binder 形与 canonQuant 的 ℕ 成员形式均产此形）；
  *   ∃v, v∈S ∩ P → `∃v∈S, P`（and 恰两支、恰一支为 in(v,S)——裁决 #12 的 ∃∈ 合取化产物）。
  *   ∃ 的 implies 形**不折**：`∃t, t∈A ⟹ P` 与 `∃t∈A, P` 语义不同（∃ 绝不前件化）。
+ *   R3 先于 R1 合取形判定：两形都认时（`∃t, t∈A ∩ t>0`）成员限制作 binder、界条件留体。
  */
 function foldedBinder(s: Quant): { binder: string; body: Stmt } | null {
   const v = s.var;
   const mark = QUANT_MARK[s.kind];
   const body = s.body;
-  if (s.sort === 'Real' && body.kind === 'implies') {
+  const boundBinder = (g: Extract<Stmt, { kind: 'atom' }>): string =>
+    `${mark}${v}${REL_SYM[g.pred]!}${operandPretty(g.args[1]!)}`;
+  // R1 前件形（∀ 专属）
+  if (s.kind === 'forall' && s.sort === 'Real' && body.kind === 'implies') {
     const g = boundGuard(body.antecedent, v);
-    if (g !== null) return { binder: `${mark}${v}${REL_SYM[g.pred]!}${operandPretty(g.args[1]!)}`, body: body.consequent };
+    if (g !== null) return { binder: boundBinder(g), body: body.consequent };
   }
+  // R3
   if (s.kind === 'forall' && body.kind === 'implies') {
     const set = inSet(body.antecedent, v);
     if (set !== null) return { binder: `${mark}${v}∈${termPretty(set)}`, body: body.consequent };
@@ -130,6 +141,15 @@ function foldedBinder(s: Quant): { binder: string; body: Stmt } | null {
     const set1 = p1 === undefined ? null : inSet(p1, v);
     if (set0 !== null && set1 === null) return { binder: `${mark}${v}∈${termPretty(set0)}`, body: p1! };
     if (set1 !== null && set0 === null) return { binder: `${mark}${v}∈${termPretty(set1)}`, body: p0! };
+  }
+  // R1 合取形（∃ 专属；置于 R3 之后——两形都认时成员限制作 binder）
+  if (s.kind === 'exists' && s.sort === 'Real' && body.kind === 'and' && body.parts.length === 2) {
+    const [p0, p1] = body.parts;
+    if (p0 === undefined || p1 === undefined) return null;
+    const g0 = boundGuard(p0, v);
+    if (g0 !== null) return { binder: boundBinder(g0), body: p1 };
+    const g1 = boundGuard(p1, v);
+    if (g1 !== null) return { binder: boundBinder(g1), body: p0 };
   }
   return null;
 }

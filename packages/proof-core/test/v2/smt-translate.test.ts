@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { translateAudit, classifySorts } from '../../src/v2/smt-translate';
 import { vr, num, gt, le, eqS, fa, ex, imp, inA, subsetA, absT } from '../../src/v2/builders';
+import { parseFormula } from '../../src/v2/parse';
+import { canonQuant } from '../../src/v2/audit';
 import type { Sort, Stmt, Term } from '../../src/types';
 
 const base = { sortEnv: { s: 'Real', m: 'Nat' } as Record<string, Sort>, defs: [] as never[] };
@@ -179,6 +181,37 @@ describe('翻译规则细节（spec §7.2 表行）', () => {
     expect(a).toContain('(exists ((k Int))');
     expect(a).toContain('(and (>= k 1) (> k 5))');
     expect(a).not.toContain('ℕ');
+  });
+  it('裁决 #20：带界 ∃ 的合取形直译为 (exists ((ε Real)) (and (> ε 0) …))——修复前前件形 (=> (> ε 0) …) 在 SMT 里恒真（ε=0）；对照 ∀ 带界仍 (=> …)', () => {
+    const e = parseFormula('∃ℝ ε>0, ε<1', {});
+    const f = parseFormula('∀ℝ b>0, b>1', {});
+    expect(e.ok && f.ok).toBe(true);
+    if (!e.ok || !f.ok) return;
+    const r = translateAudit({ ...base, context: [], premises: [e.value.formula], conclusion: undefined });
+    expect(r.kind).toBe('ok');
+    if (r.kind !== 'ok') return;
+    const a = r.assertions.join('\n');
+    // ε 非 [A-Za-z0-9_] → SMT quoted symbol |ε|（终审 C1 转义；简报期望串写的是裸 ε，此处按实际产物断言）
+    expect(a).toContain('(assert (exists ((|ε| Real)) (and (> |ε| 0) (< |ε| 1))))');
+    expect(a).not.toContain('=>');   // 不再是 (=> (> |ε| 0) (< |ε| 1))
+    const r2 = translateAudit({ ...base, context: [], premises: [f.value.formula], conclusion: undefined });
+    expect(r2.kind === 'ok' && r2.assertions.join('\n')).toContain('(assert (forall ((b Real)) (=> (> b 0) (> b 1))))');
+  });
+  it('裁决 #20：Nat 带界 ∃——typed 形与 canonQuant 归一形（守卫嵌在内层 and 里）同译为 (and (>= n 1) (and (> n 5) …))，不因形状变化 refuse', () => {
+    // typed：exists n:Nat, and[gt(n,5), lt(n,10)]——无内建数集守卫，按 sort 取 Int 域，体整体直译
+    const typed = parseFormula('∃ℕ n>5, n<10', {});
+    expect(typed.ok).toBe(true);
+    if (!typed.ok) return;
+    const r1 = translateAudit({ ...base, context: [], premises: [typed.value.formula], conclusion: undefined });
+    // canon：exists n:Real, and[in(n,ℕ), and[gt(n,5), lt(n,10)]]——builtinGuardOf 经 conjuncts 展平嵌套 and 找到守卫
+    const r2 = translateAudit({ ...base, context: [], premises: [canonQuant(typed.value.formula)], conclusion: undefined });
+    expect(r1.kind).toBe('ok');
+    expect(r2.kind).toBe('ok');
+    if (r1.kind !== 'ok' || r2.kind !== 'ok') return;
+    const expected = '(assert (exists ((n Int)) (and (>= n 1) (and (> n 5) (< n 10)))))';
+    expect(r1.assertions.join('\n')).toContain(expected);
+    expect(r2.assertions.join('\n')).toContain(expected);
+    expect(r2.assertions.join('\n')).not.toContain('ℕ');
   });
   it('setComp/rangeOf 项 → refuse', () => {
     const sc = translateAudit({ ...base, context: [], premises: [gt({ kind: 'setComp', v: { name: 'x', sort: 'Real' }, body: gt(vr('x', 'Real'), num('0')) } as unknown as Term, num('0'))], conclusion: undefined });

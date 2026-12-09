@@ -3,7 +3,7 @@
 // 有 z3 → 必须全绿（部署手册 z3 安装段见 deploy/deploy.md §7）。
 import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { atom, fa, vr } from '../../src/statement';
+import { atom, fa, vr, ex, gt, andS, eqS, num } from '../../src/statement';
 import { initLedger } from '../../src/v2/types';
 import type { LedgerState, LedgerStep } from '../../src/v2/types';
 import { createLedgerChecker } from '../../src/v2/engine';
@@ -111,6 +111,59 @@ describe.skipIf(!hasZ3)('走查例 2：真 Z3 账级全程（spec §10 例 2 + �
     // 输出继承前提色（U 与 N1 中较高者）；前提关「接受」本身即本断言的承重点
     expect(['yellow', 'green']).toContain(st.props['s.p']!.color);
     void run;
+  });
+
+  it('健全性回归（裁决 #20）：带界 ∃ 假命题不得被 CAD 判绿——修复前 `∃ℝ ε>0, ε<0` 解析为前件形恒真式', () => {
+    // 旧解析：exists ε, ε>0 ⟹ ε<0 → SMT (exists ((ε Real)) (=> (> ε 0) (< ε 0)))，取 ε=0 前件假即真。
+    // 后果：注意语句的真有效性查询 holds → 假命题染绿 + cad-verified；判断语句 CAD 通道同样 holds。
+    // 合取化后 (and (> ε 0) (< ε 0)) 不可满足 → fails → 黄 / E5_AUDIT_FAILED。
+    const checker = createLedgerChecker(createZ3Auditor({ timeoutMs: 3000 }));
+    let st: LedgerState = initLedger({ conditionGroups: [], conclusionGroups: [], allowedTheoremFns: [] });
+    const run = (step: LedgerStep): void => {
+      const r = checker.step(st, step);
+      if (!r.ok) throw new Error(`${step.kind}: ${JSON.stringify(r.feedback)}`);
+      st = r.state!;
+    };
+    run({ kind: 'decl', text: 'lem F = ∃ℝ ε>0, ε<0' });
+    // 判断语句（F 尚灰，不进上下文事实——避免前提 SAT 检查先按「前提联合不可满足」短路）：
+    // 真前提 1>0 ⟹ F 走 CAD → fails（修复前 holds → 推导通过）
+    run({ kind: 'decl', text: 'lem N1 = 1>0' });
+    const j = checker.step(st, { kind: 'judge', premises: ['N1'], conclusion: 'F' });
+    expect(j.ok).toBe(false);
+    expect(j.feedback[0]!.code).toBe('E5_AUDIT_FAILED');
+    // 注意语句的真有效性查询：fails → 保持黄、无 cad-verified 角标（修复前 holds → 绿 + 角标）
+    run({ kind: 'notice', prop: 'F' });
+    expect(st.props['F']!.color).toBe('yellow');
+    expect(st.props['F']!.badge).toBeNull();
+    // 对照：真命题 ∃ℝ ε>0, ε<1（取 ε=1/2）经同一通道判绿——合取化不是「一律判不了」
+    run({ kind: 'decl', text: 'lem G = ∃ℝ ε>0, ε<1' });
+    run({ kind: 'notice', prop: 'G' });
+    expect(st.props['G']!.color).toBe('green');
+    expect(st.props['G']!.badge).toBe('cad-verified');
+  });
+
+  it('健全性回归（裁决 #20）：带界 ∃ 假命题不得借直译等价比对染绿——修复前恒真式对任何真条件成员「双向 holds」', () => {
+    // 翻译-直译的等价比对 = CAD 双向 holds（refute.equivalent）。旧前件形 `∃x, x>0 ⟹ x²=-1` 是恒真式，
+    // 对任何**真**的条件组成员两个方向都 holds → 假命题「x²=-1 有正根」被当作条件复现染绿。
+    // 合取化后 `∃x, x>0 ∩ x²=-1` 为假：成员 ⟹ 它 fails → 不是等价形式 → E6_COND_NOT_RECAP。
+    const member = ex('y', 'Real', andS(
+      gt(vr('y', 'Real'), num('0')),
+      eqS({ kind: 'pow', base: vr('y', 'Real'), exp: num('2') }, num('4')),   // ∃y, y>0 ∩ y²=4（真，y=2）
+    ));
+    const checker = createLedgerChecker(createZ3Auditor({ timeoutMs: 3000 }));
+    let st: LedgerState = initLedger({ conditionGroups: [[member]], conclusionGroups: [], allowedTheoremFns: [] });
+    const d = checker.step(st, { kind: 'decl', text: 'lem R = ∃ℝ x>0, x**2=-1' });
+    if (!d.ok || d.state === null) throw new Error(`decl: ${JSON.stringify(d.feedback)}`);
+    st = d.state;
+    const r = checker.step(st, { kind: 'translate', conclusion: 'R' });
+    expect(r.ok).toBe(false);
+    expect(r.feedback[0]!.code).toBe('E6_COND_NOT_RECAP');
+    // 对照：条件组的真成员按合取形文本复现照常通过（合取化不是「一律不认」）
+    const d2 = checker.step(st, { kind: 'decl', text: 'lem R2 = ∃ℝ y>0, y**2=4' });
+    if (!d2.ok || d2.state === null) throw new Error(`decl: ${JSON.stringify(d2.feedback)}`);
+    const r2 = checker.step(d2.state, { kind: 'translate', conclusion: 'R2' });
+    expect(r2.ok).toBe(true);
+    if (r2.state !== null) expect(r2.state.props['R2']!.color).toBe('green');
   });
 });
 

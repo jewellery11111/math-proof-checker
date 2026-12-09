@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { stmtPretty, termPretty } from '../../src/v2/pretty';
-import { vr, num, gt, ge, lt, le, eqS, fa, ex, imp, andS, orS, atom, bin, abs, ap, notS, setC } from '../../src/statement';
+import { vr, num, gt, ge, lt, le, eqS, neS, fa, ex, imp, andS, orS, atom, bin, abs, ap, notS, setC } from '../../src/statement';
+import { parseFormula } from '../../src/v2/parse';
+import { canonQuant } from '../../src/v2/audit';
 import type { Term, Stmt } from '../../src/types';
 
 // 控制器裁决①：简报里的 inA 并非 statement.ts 既有助手，照 auditor.test.ts:33
@@ -75,15 +77,16 @@ describe('辖域界定：R1–R5 只作用于顶层或另一量词体内的量�
   });
 });
 
-describe('R1：受限量词并入 binder——∀/∃ v:Real, rel(v,rhs) ⟹ X → ∀v>0, X', () => {
+describe('R1：受限量词并入 binder——∀ v:Real, rel(v,rhs) ⟹ X → ∀v>0, X；∃ v:Real, rel(v,rhs) ∩ X → ∃v>0, X（裁决 #20）', () => {
   it('正例：sup 数列输出 s.r = ∀b>0, ∃n∈ℕ, aₙ>s-b', () => {
     expect(stmtPretty(fa('b', 'Real', imp(gt(b, num('0')), ex('n', 'Nat', gt(aₙ, bin('minus', s, b))))))).toBe('∀b>0, ∃n∈ℕ, aₙ>s-b');
   });
   it('关系符原样保留：≥ / < / ≤，rhs 可为变量项', () => {
-    expect(stmtPretty(ex('ε', 'Real', imp(ge(ε, num('0')), P(ε))))).toBe('∃ε≥0, P(ε)');
+    // ∃ 的输入按裁决 #20 取合取形（解析层对 `∃ℝ ε≥0, X` / `∃ℝ ε>0, ∀y∈ℝ, …` 的产物）
+    expect(stmtPretty(ex('ε', 'Real', andS(ge(ε, num('0')), P(ε))))).toBe('∃ε≥0, P(ε)');
     expect(stmtPretty(fa('x', 'Real', imp(lt(x, num('1')), P(x))))).toBe('∀x<1, P(x)');
     expect(stmtPretty(fa('x', 'Real', imp(le(x, M), P(x))))).toBe('∀x≤M, P(x)');
-    expect(stmtPretty(ex('ε', 'Real', imp(gt(ε, num('0')), fa('y', 'Real', imp(gt(abs(y), ε), P(y))))))).toBe('∃ε>0, ∀y∈ℝ,(|y|>ε ⟶ P(y))');
+    expect(stmtPretty(ex('ε', 'Real', andS(gt(ε, num('0')), fa('y', 'Real', imp(gt(abs(y), ε), P(y))))))).toBe('∃ε>0, ∀y∈ℝ,(|y|>ε ⟶ P(y))');
   });
   it('并入后的体不是单原子：∩ 直接接、⟶ 保留括号以明示辖域', () => {
     expect(stmtPretty(fa('b', 'Real', imp(gt(b, num('0')), andS(P(b), le(b, M)))))).toBe('∀b>0, P(b) ∩ b≤M');
@@ -103,6 +106,67 @@ describe('R1：受限量词并入 binder——∀/∃ v:Real, rel(v,rhs) ⟹ X �
   });
   it('对照：体不是 ⟶ 不并入', () => {
     expect(stmtPretty(fa('x', 'Real', andS(gt(x, num('0')), P(x))))).toBe('∀x∈ℝ,(x>0 ∩ P(x))');
+  });
+});
+
+describe('R1 ∃ 合取形（裁决 #20）：∃ v:Real, rel(v,rhs) ∩ X → ∃v>0, X——界条件并入 binder（与 ∀ 的前件形对称）', () => {
+  const cauchyBody = lt(abs(bin('minus', aₙ, aₘ)), ε);   // |aₙ-aₘ|<ε
+  it('正例：∃ε∈ℝ,(ε>0 ∩ |aₙ-aₘ|<ε) → ∃ε>0, |aₙ-aₘ|<ε', () => {
+    expect(stmtPretty(ex('ε', 'Real', andS(gt(ε, num('0')), cauchyBody)))).toBe('∃ε>0, |aₙ-aₘ|<ε');
+  });
+  it('往返（T5 渲染不回归）：学生文本 ∃ℝ ε>0, abs(aₙ-aₘ)<ε 解析 → 渲染回 ∃ε>0, |aₙ-aₘ|<ε；∀ℝ ε>0, … 的前件形渲染不变', () => {
+    const e = parseFormula('∃ℝ ε>0, abs(aₙ-aₘ)<ε', { aₙ: 'Seq' });
+    const f = parseFormula('∀ℝ ε>0, abs(aₙ-aₘ)<ε', { aₙ: 'Seq' });
+    expect(e.ok && f.ok).toBe(true);
+    if (!e.ok || !f.ok) return;
+    expect(stmtPretty(e.value.formula)).toBe('∃ε>0, |aₙ-aₘ|<ε');
+    expect(stmtPretty(f.value.formula)).toBe('∀ε>0, |aₙ-aₘ|<ε');
+  });
+  it('界支可在后：∃ε, P(ε) ∩ ε>0 → ∃ε>0, P(ε)', () => {
+    expect(stmtPretty(ex('ε', 'Real', andS(P(ε), gt(ε, num('0')))))).toBe('∃ε>0, P(ε)');
+  });
+  it('并入后的体：单原子去括号、∩ 直接接、内层量词自然形、⟶ 保留括号以明示辖域', () => {
+    expect(stmtPretty(ex('ε', 'Real', andS(gt(ε, num('0')), andS(P(ε), le(ε, M)))))).toBe('∃ε>0, P(ε) ∩ ε≤M');
+    expect(stmtPretty(ex('ε', 'Real', andS(gt(ε, num('0')), fa('n', 'Nat', lt(aₙ, ε)))))).toBe('∃ε>0, ∀n∈ℕ, aₙ<ε');
+    expect(stmtPretty(ex('ε', 'Real', andS(gt(ε, num('0')), imp(P(ε), le(ε, M)))))).toBe('∃ε>0,(P(ε) ⟶ ε≤M)');
+  });
+  it('两支都是界：取首支作 binder——∃ε, ε>0 ∩ ε<1 → ∃ε>0, ε<1（两支都是界条件，并入任一都语义等价）', () => {
+    expect(stmtPretty(ex('ε', 'Real', andS(gt(ε, num('0')), lt(ε, num('1')))))).toBe('∃ε>0, ε<1');
+  });
+  it('与 R3 的优先级：成员限制作 binder、界条件留体（两形都认时 R3 先）', () => {
+    // 裁决 #12 的 ∃∈ 合取化产物 `∃t∈A, t>0` 仍按成员形渲染，不得被 R1 抢折成 `∃t>0, t∈A`
+    expect(stmtPretty(ex('t', 'Real', andS(inA(t, A), gt(t, num('0')))))).toBe('∃t∈A, t>0');
+    expect(stmtPretty(ex('t', 'Real', andS(gt(t, num('0')), inA(t, A))))).toBe('∃t∈A, t>0');
+  });
+  it('canonQuant 产物（Nat 带界 ∃）：∃n, n∈ℕ ∩ (n>5 ∩ aₙ>0) → ∃n∈ℕ, n>5 ∩ aₙ>0（域并入 binder、界条件留体）', () => {
+    const typed = parseFormula('∃ℕ n>5, aₙ>0', { aₙ: 'Seq' });
+    expect(typed.ok).toBe(true);
+    if (!typed.ok) return;
+    expect(stmtPretty(typed.value.formula)).toBe('∃n∈ℕ,(n>5 ∩ aₙ>0)');   // 未 canon：Nat 排序的界不并入（域信息不能丢）
+    expect(stmtPretty(canonQuant(typed.value.formula))).toBe('∃n∈ℕ, n>5 ∩ aₙ>0');
+  });
+  it('对照：and 不是恰两支不折', () => {
+    expect(stmtPretty(ex('ε', 'Real', andS(gt(ε, num('0')), P(ε), le(ε, M))))).toBe('∃ε∈ℝ,(ε>0 ∩ P(ε) ∩ ε≤M)');
+  });
+  it('对照：量词排序非 Real 不并入（ℕ 的域信息不能丢）', () => {
+    expect(stmtPretty(ex('n', 'Nat', andS(gt(n, num('5')), P(n))))).toBe('∃n∈ℕ,(n>5 ∩ P(n))');
+  });
+  it('对照：界原子形状不符不并入（rhs 含量词变量 / 首参不是裸变量 / eq·ne）', () => {
+    expect(stmtPretty(ex('x', 'Real', andS(gt(x, bin('plus', x, num('1'))), P(x))))).toBe('∃x∈ℝ,(x>x+1 ∩ P(x))');
+    expect(stmtPretty(ex('x', 'Real', andS(gt(bin('plus', x, num('1')), num('0')), P(x))))).toBe('∃x∈ℝ,(x+1>0 ∩ P(x))');
+    expect(stmtPretty(ex('x', 'Real', andS(eqS(x, num('0')), P(x))))).toBe('∃x∈ℝ,(x=0 ∩ P(x))');
+    expect(stmtPretty(ex('x', 'Real', andS(neS(x, num('0')), P(x))))).toBe('∃x∈ℝ,(x≠0 ∩ P(x))');
+  });
+  it('对照：∃ 的 implies 形不再并入——∃ε, ε>0 ⟹ P(ε) 是恒真式，并入会把它显示成 ∃ε>0, P(ε)（与 R3「∃ 的 implies 形不折」同款）', () => {
+    expect(stmtPretty(ex('ε', 'Real', imp(gt(ε, num('0')), P(ε))))).toBe('∃ε∈ℝ,(ε>0 ⟶ P(ε))');
+    expect(stmtPretty(ex('ε', 'Real', imp(ge(ε, num('0')), P(ε))))).toBe('∃ε∈ℝ,(ε≥0 ⟶ P(ε))');
+  });
+  it('对照：∀ 的合取形不并入（∀x, x>0 ∩ P(x) 与 ∀x>0, P(x) 语义不同——界条件作前件才是 ∀ 的写法）', () => {
+    expect(stmtPretty(fa('x', 'Real', andS(gt(x, num('0')), P(x))))).toBe('∀x∈ℝ,(x>0 ∩ P(x))');
+  });
+  it('辖域界定：∩/∪/⟶/¬ 之下的 ∃ 合取形量词保持原写法（不并入）', () => {
+    expect(stmtPretty(andS(ex('ε', 'Real', andS(gt(ε, num('0')), P(ε))), P(x)))).toBe('∃ε∈ℝ,(ε>0 ∩ P(ε)) ∩ P(x)');
+    expect(stmtPretty(notS(ex('ε', 'Real', andS(gt(ε, num('0')), P(ε)))))).toBe('¬(∃ε∈ℝ,(ε>0 ∩ P(ε)))');
   });
 });
 

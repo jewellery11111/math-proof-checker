@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { gt, le, ge, lt, vr, num, fa, ex, andS, orS } from '../../src/statement';
 import type { Stmt } from '../../src/types';
 import { mkLedger, noAuditor } from './helpers';
+import { parseDeclStep } from '../../src/v2/statements';
 import { applyDecl } from '../../src/v2/decl';
 import { applyRefute } from '../../src/v2/refute';
 import { applyContradiction, applyAbort } from '../../src/v2/contradiction';
@@ -118,6 +119,23 @@ describe('矛盾语句四步链', () => {
     expect(ok.state!.props['T']!.color).toBe('green');
     // 对照：无序匹配不放宽内容——x0<s 不是 ¬(x0>s)（那是 x0≤s）
     const bad = applyContradiction(buildPair(lt(vr('x0', 'Real'), vr('s', 'Real'))), 'J3', 'J4', 'T');
+    expect(bad.ok).toBe(false);
+    expect(bad.feedback[0]!.code).toBe('E6_CONTRA_NOT_NEGATION');
+  });
+  it('11. 裁决 #20：矛盾对含带界 ∃（学生文本）——C1 = ∃ℝ ε>0, ε<1 与 C2 = ∀ℝ ε, ε≤0 ∪ ε≥1 互否；对照：C2 换成 ∀ℝ ε, ε>0 ∩ ε≥1（旧前件形的否定）不互否', () => {
+    // ¬(∃ε, ε>0 ∩ ε<1) = ∀ε, ε≤0 ∨ ε≥1。修复前 C1 解析为前件形恒真式，其否定是 ∀ε, ε>0 ∩ ε≥1，
+    // 正确的矛盾对被 E6_CONTRA_NOT_NEGATION 拒掉。
+    const declText = (st: ReturnType<typeof mkLedger>, name: string, text: string) => {
+      const d = parseDeclStep(text, {});
+      expect(d.ok, `${text}: ${d.ok ? '' : d.reason}`).toBe(true);
+      if (!d.ok) return st;
+      return setColor(applyDecl(st, name, d.value.params, d.value.formula).state ?? st, name, 'blue');
+    };
+    const buildPair = (second: string) => declText(declText(refuted(), 'C1', 'lem C1 = ∃ℝ ε>0, ε<1'), 'C2', second);
+    const ok = applyContradiction(buildPair('lem C2 = ∀ℝ ε, ε≤0 ∪ ε≥1'), 'C1', 'C2', 'T');
+    expect(ok.ok).toBe(true);
+    expect(ok.state!.props['T']!.color).toBe('green');
+    const bad = applyContradiction(buildPair('lem C2 = ∀ℝ ε, ε>0 ∩ ε≥1'), 'C1', 'C2', 'T');
     expect(bad.ok).toBe(false);
     expect(bad.feedback[0]!.code).toBe('E6_CONTRA_NOT_NEGATION');
   });

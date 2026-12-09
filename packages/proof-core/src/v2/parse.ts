@@ -238,7 +238,15 @@ class Parser {
       if (rel !== null) cond = { kind: 'atom', pred: RELS[rel]!, args: [this.localVar(name), this.sum()] };
       if (this.lx.take(',') === null) throw new Error('量词后缺逗号');
       const body = this.expr();
-      const wrapped: Stmt = cond === null ? body : { kind: 'implies', antecedent: cond, consequent: body };   // 简报笔误订正：补 : Stmt 防字面量拓宽
+      // 界条件（cond）按量词分流（裁决 #20，#12 对 x∈S binder 的同款——入口是带界量词）。此前 ∀/∃ 一律
+      // 产 implies：`∃ℝ ε>0, X` 读作「∃ε, ε>0 ⟹ X」，对 ℝ 是恒真式（取 ε=0 前件假）——结构层与任何
+      // 真 ∃ 事实不可比，CAD 层 (exists ((ε Real)) (=> (> ε 0) X)) 同样恒真（trQuant 只剥内建数集守卫、
+      // 不识别界守卫）。∀ 形：界条件作前件（全称弱化，保持健全，不变）；∃ 形：界条件作合取（存在强化，
+      // 防空洞真）——与下方 x∈S binder、audit.ts canonQuant 的 ∃ 分支同款：∃ 绝不能前件化
+      const wrapped: Stmt = cond === null ? body   // : Stmt 标注防字面量拓宽（简报笔误订正，沿用）
+        : quant === 'forall'
+          ? { kind: 'implies', antecedent: cond, consequent: body }
+          : { kind: 'and', parts: [cond, body] };
       return { kind: quant, var: name, sort, body: wrapped };
     }
     this.lx.pos = save;

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { Sort } from '../../src/types';
 import { parseTerm, parseFormula } from '../../src/v2/parse';
 import { ex, fa, imp, andS, inA, vr, num, gt } from '../../src/v2/builders';
+import { abs, bin, lt, le, ge, eqS, neS } from '../../src/statement';
 import { alphaEqualSym } from '../../src/matcher';
 import { canonQuant } from '../../src/v2/audit';
 
@@ -129,6 +130,82 @@ describe('B4 ∃∈ binder 合取化（裁决 #12）', () => {
     // 体为合取形而非蕴含形（防空洞真）
     expect(member.value.formula.kind === 'exists' && member.value.formula.body.kind).toBe('and');
     expect(alphaEqualSym(canonQuant(member.value.formula), canonQuant(typed.value.formula))).toBe(true);
+  });
+});
+
+describe('带界量词 ∃ 合取化（裁决 #20，#12 的同款——入口是 sortWord+name+cond）', () => {
+  // 动因：带界量词分支对 ∀/∃ 一律产 implies，`∃ℝ ε>0, X` 读作「∃ε, ε>0 ⟹ X」——对 ℝ 是恒真式
+  //（取 ε=0 前件假）：结构层与任何真 ∃ 事实不可比，CAD 层 (exists ((ε Real)) (=> (> ε 0) X)) 同样恒真。
+  // ∃ 绝不能前件化：界条件作合取（存在强化）；∀ 形保持前件（全称弱化，健全，不变）。
+  const parsed = (text: string, e: Record<string, Sort> = env) => {
+    const r = parseFormula(text, e);
+    expect(r.ok, `${text}: ${r.ok ? '' : r.reason}`).toBe(true);
+    return r.ok ? r.value.formula : ex('⊥', 'Real', gt(num('1'), num('0')));
+  };
+  // 量词变量名 n：模块 env 含 n:'Nat'（parseTerm 用例需要），以 n 作绑定变量的文本须用不含 n 的 env
+  const env2: Record<string, Sort> = { s: 'Real', aₙ: 'Seq' };
+  it('∃ℝ ε>0, abs(aₙ-aₘ)<ε → exists ε:Real, and[gt(ε,0), lt(abs(aₙ-aₘ), ε)]（修复前 implies）', () => {
+    expect(parsed('∃ℝ ε>0, abs(aₙ-aₘ)<ε')).toEqual(ex('ε', 'Real', andS(
+      gt(vr('ε', 'Real'), num('0')),
+      lt(abs(bin('minus', vr('aₙ', 'Seq'), vr('aₘ', 'Seq'))), vr('ε', 'Real')),
+    )));
+  });
+  it('对照：∀ℝ b>0, ∃ℕ n, aₙ>s-b 仍为 forall b:Real, implies[gt(b,0), …]（全称前件化不变）', () => {
+    expect(parsed('∀ℝ b>0, ∃ℕ n, aₙ>s-b', env2)).toEqual(fa('b', 'Real', imp(
+      gt(vr('b', 'Real'), num('0')),
+      ex('n', 'Nat', gt(vr('aₙ', 'Seq'), bin('minus', vr('s', 'Real'), vr('b', 'Real')))),
+    )));
+  });
+  it('∃ℕ n>5, aₙ>0 → exists n:Nat, and[gt(n,5), gt(aₙ,0)]（Nat 排序带界同款）', () => {
+    expect(parsed('∃ℕ n>5, aₙ>0', env2)).toEqual(ex('n', 'Nat', andS(
+      gt(vr('n', 'Nat'), num('5')),
+      gt(vr('aₙ', 'Seq'), num('0')),
+    )));
+  });
+  it('六个关系符逐一：< / ≤ / > / ≥ / = / ≠ 的界条件一律作合取支', () => {
+    const cases: [string, (a: ReturnType<typeof vr>, b: ReturnType<typeof num>) => ReturnType<typeof gt>][] = [
+      ['<', lt], ['≤', le], ['>', gt], ['≥', ge], ['=', eqS], ['≠', neS],
+    ];
+    for (const [sym, rel] of cases) {
+      expect(parsed(`∃ℝ ε${sym}1, aₙ>0`, env)).toEqual(ex('ε', 'Real', andS(
+        rel(vr('ε', 'Real'), num('1')),
+        gt(vr('aₙ', 'Seq'), num('0')),
+      )));
+    }
+  });
+  it('其它关系符各一条：∃ℝ ε≥0, X / ∃ℝ x<1, X', () => {
+    expect(parsed('∃ℝ ε≥0, aₙ>ε')).toEqual(ex('ε', 'Real', andS(ge(vr('ε', 'Real'), num('0')), gt(vr('aₙ', 'Seq'), vr('ε', 'Real')))));
+    expect(parsed('∃ℝ x<1, x>0')).toEqual(ex('x', 'Real', andS(lt(vr('x', 'Real'), num('1')), gt(vr('x', 'Real'), num('0')))));
+  });
+  it('canonQuant：Nat 带界形归一为 exists n:Real, and[in(n,ℕ), and[gt(n,5), X]]（界条件留在内层合取）；Real 带界形不归一', () => {
+    const nat = canonQuant(parsed('∃ℕ n>5, aₙ>0', env2));
+    expect(nat).toEqual(ex('n', 'Real', andS(
+      inA(vr('n', 'Real'), vr('ℕ', 'RSet')),
+      andS(gt(vr('n', 'Nat'), num('5')), gt(vr('aₙ', 'Seq'), num('0'))),
+    )));
+    expect(canonQuant(parsed('∃ℝ ε>0, aₙ>ε'))).toEqual(parsed('∃ℝ ε>0, aₙ>ε'));
+  });
+  it('与 ∈ binder 路径各自形状：`∃ℝ ε>0, X` 与 `∃ε∈ℝ, ε>0 ∩ X` 不同形（后者多一支恒真的 in(ε,ℝ)，canon 不剥）——只断言各自形状', () => {
+    const body = lt(abs(bin('minus', vr('aₙ', 'Seq'), vr('aₘ', 'Seq'))), vr('ε', 'Real'));
+    const bounded = parsed('∃ℝ ε>0, abs(aₙ-aₘ)<ε');
+    const member = parsed('∃ε∈ℝ, ε>0 ∩ abs(aₙ-aₘ)<ε');
+    expect(bounded).toEqual(ex('ε', 'Real', andS(gt(vr('ε', 'Real'), num('0')), body)));
+    expect(member).toEqual(ex('ε', 'Real', andS(inA(vr('ε', 'Real'), vr('ℝ', 'RSet')), andS(gt(vr('ε', 'Real'), num('0')), body))));
+    // 各自经 canonQuant 后保持各自形状（Real 排序不归一、in(ε,ℝ) 不剥）
+    expect(canonQuant(bounded)).toEqual(bounded);
+    expect(canonQuant(member)).toEqual(member);
+  });
+  it('下游实证：学生文本 `∃ℝ x>0, x**2=2` 与题库 √2 结论的合取形 AST（app-sqrt2 conclusionGroups）完全同形——证毕结论关可比', () => {
+    // 修复前学生写法产 implies(x>0, x²=2)，与结论组成员 ex(x, and[gt, eq]) 在 alphaEqualSym 下不等（qed 不经结构规则）
+    const conclusion = ex('x', 'Real', andS(
+      gt(vr('x', 'Real'), num('0')),
+      eqS({ kind: 'pow', base: vr('x', 'Real'), exp: num('2') }, num('2')),
+    ));
+    const student = parseFormula('∃ℝ x>0, x**2=2', {});
+    expect(student.ok).toBe(true);
+    if (!student.ok) return;
+    expect(student.value.formula).toEqual(conclusion);
+    expect(alphaEqualSym(student.value.formula, conclusion)).toBe(true);
   });
 });
 
